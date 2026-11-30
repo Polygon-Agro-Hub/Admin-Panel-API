@@ -2697,6 +2697,7 @@ exports.getAllOrdersDao = (
         po.creditPaid,
         po.moneyPaid,
         po.fullTotal AS amount,   
+        po.total,
         po.status,
         po.qrCode,
         o.createdAt AS orderdDate,
