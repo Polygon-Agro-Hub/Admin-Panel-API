@@ -99,8 +99,8 @@ exports.createDistributionCenter = (data) => {
   return new Promise((resolve, reject) => {
     const sql1 = `
       INSERT INTO distributedcenter 
-      (centerName, contact01, code1, contact02, code2, latitude, longitude, email, country, province, district, city, regCode)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (centerName, contact01, code1, contact02, code2, latitude, longitude, email, country, province, district, city, plotNumber, street, regCode)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     const values1 = [
@@ -116,6 +116,8 @@ exports.createDistributionCenter = (data) => {
       data.province,
       data.district,
       data.city,
+      data.plotNumber || null,
+      data.street || null,
       data.regCode,
     ];
 

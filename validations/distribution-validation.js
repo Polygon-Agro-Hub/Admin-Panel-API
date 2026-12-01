@@ -15,6 +15,8 @@ exports.getDistributionCenterDetailsSchema = Joi.object({
   district: Joi.string().required(),
   city: Joi.string().required(),
   regCode: Joi.string().required(),
+  plotNumber: Joi.string().trim().required(),
+  street: Joi.string().trim().required(),
 });
 
 exports.getAllDistributionCentreSchema = Joi.object({
