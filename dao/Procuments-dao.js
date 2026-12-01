@@ -1688,6 +1688,12 @@ exports.getShortageDetails = () => {
       LEFT JOIN collection_officer.marketplaceitems mi ON mi.id = s.mpItemId
       LEFT JOIN plant_care.cropvariety cv ON cv.id = mi.varietyId
       WHERE DATE(s.createdAt) = CURDATE()
+        -- Skip fully assigned shortages (remaining qty is 0, nothing left to assign)
+        AND ROUND((s.shortageQty * 1.02) - IFNULL((
+          SELECT SUM(sa.qty)
+          FROM collection_officer.shortageassigned sa
+          WHERE sa.shortageassigned = s.id
+        ), 0), 3) > 0
       ORDER BY s.createdAt DESC
     `;
     plantcare.query(sql, (err, results) => {
