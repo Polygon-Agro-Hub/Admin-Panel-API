@@ -2697,6 +2697,7 @@ exports.getAllOrdersDao = (
         po.creditPaid,
         po.moneyPaid,
         po.fullTotal AS amount,   
+        po.total,
         po.status,
         po.qrCode,
         o.createdAt AS orderdDate,
@@ -2799,7 +2800,17 @@ exports.downloadOrdersDao = ({
         po.fullTotal AS amount,
         po.status,
         o.isPackage,
-        o.createdAt AS orderedDate
+        o.createdAt AS orderedDate,
+        (
+          SELECT
+            CASE
+              WHEN SUM(CASE WHEN op2.packingStatus = 'Todo' THEN 1 ELSE 0 END) > 0
+                THEN 'Todo'
+              ELSE 'Dispatch'
+            END
+          FROM collection_officer.orderpackage op2
+          WHERE op2.orderId = po.id
+        ) AS packingStatus
       FROM collection_officer.orders o
       LEFT JOIN collection_officer.processorders po ON o.id = po.orderId
       LEFT JOIN collection_officer.marketplaceusers mu ON o.userId = mu.id
@@ -2827,9 +2838,9 @@ exports.downloadOrdersDao = ({
     }
 
     if (confirmation === "Confirmed") {
-      sql += " AND po.isConfirmed = 1";
+      sql += " AND (po.isConfirmed = 1 OR po.isFinalized = 1)";
     } else if (confirmation === "Not Confirmed") {
-      sql += " AND po.isConfirmed = 0";
+      sql += " AND po.isConfirmed = 0 AND (po.isFinalized = 0 OR po.isFinalized IS NULL)";
     }
 
     sql += " ORDER BY po.createdAt DESC";
