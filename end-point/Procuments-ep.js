@@ -1791,3 +1791,49 @@ exports.downloadOrders = async (req, res) => {
     res.status(500).send("An error occurred while generating the file.");
   }
 };
+
+exports.getEndCollectionShift = async (req, res) => {
+  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+  console.log(fullUrl);
+  try {
+    const { date } =
+      await ProcumentsValidateSchema.getEndCollectionShiftSchema.validateAsync(
+        req.query,
+      );
+
+    const result = await procumentDao.getEndCollectionShiftDao(date);
+    res.status(200).json(result);
+  } catch (err) {
+    if (err.isJoi) {
+      return res.status(400).json({ error: err.details[0].message });
+    }
+    console.error("Error fetching end collection shifts:", err);
+    res.status(500).json({ error: "An error occurred while fetching collection shifts." });
+  }
+};
+
+
+exports.endCollectionShift = async (req, res) => {
+  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+  console.log(fullUrl);
+  try {
+    const { date, ids } =
+      await ProcumentsValidateSchema.endCollectionShiftSchema.validateAsync(req.body);
+
+    const result = await procumentDao.endCollectionShiftDao(date, ids);
+    res.status(200).json({
+      status: true,
+      message: "Collection shift ended successfully.",
+      ...result,
+    });
+  } catch (err) {
+    if (err.isJoi) {
+      return res.status(400).json({ status: false, error: err.details[0].message });
+    }
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ status: false, error: err.message });
+    }
+    console.error("Error ending collection shift:", err);
+    res.status(500).json({ status: false, error: "An error occurred while ending the collection shift." });
+  }
+};

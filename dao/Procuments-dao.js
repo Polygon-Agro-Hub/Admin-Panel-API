@@ -2851,3 +2851,133 @@ exports.downloadOrdersDao = ({
     });
   });
 };
+
+/**
+ * Shifts for a date that are still open (isClosed = 0), plus a status so the UI can tell
+ * "no shifts assigned for this date" apart from "shifts existed but are all closed".
+ *   NO_SHIFTS   -> no collectioncentershift rows for the date
+ *   SHIFT_ENDED -> rows exist but every one has isClosed = 1
+ *   OPEN        -> at least one row still open (returned in data)
+ */
+exports.getEndCollectionShiftDao = async (date) => {
+  const db = collectionofficer.promise();
+
+  const [[stats]] = await db.query(
+    `
+      SELECT
+        COUNT(*) AS totalShifts,
+        COALESCE(SUM(isClosed = 1), 0) AS closedShifts
+      FROM collection_officer.collectioncentershift
+      WHERE assignDate = ?
+    `,
+    [date]
+  );
+
+  const [rows] = await db.query(
+    `
+      SELECT
+        ccs.id,
+        ccs.comCenId,
+        cc.regCode,
+        cc.centerName,
+        co.empId,
+        CONCAT_WS(' ', co.firstNameEnglish, co.lastNameEnglish) AS officerName,
+        ccs.isClosed,
+        ccs.isEnded,
+        ccs.assignDate,
+        ccs.reqAt
+      FROM collection_officer.collectioncentershift ccs
+      JOIN collection_officer.companycenter coc ON ccs.comCenId = coc.id
+      JOIN collection_officer.collectioncenter cc ON coc.centerId = cc.id
+      LEFT JOIN collection_officer.collectionofficer co ON ccs.reqOfficerId = co.id
+      WHERE ccs.assignDate = ? AND ccs.isClosed = 0
+      ORDER BY ccs.isEnded DESC, cc.regCode ASC
+    `,
+    [date]
+  );
+
+  const totalShifts = Number(stats.totalShifts);
+  let status = "OPEN";
+  if (totalShifts === 0) status = "NO_SHIFTS";
+  else if (rows.length === 0) status = "SHIFT_ENDED";
+
+  return {
+    status,
+    totalShifts,
+    closedShifts: Number(stats.closedShifts),
+    data: rows,
+  };
+};
+
+/**
+ * Closes the given shifts (isClosed = 1) in a single transaction.
+ * All-or-nothing: any failure or failed check rolls back every change.
+ * Rejects with { statusCode, message } for business-rule failures.
+ */
+exports.endCollectionShiftDao = async (date, ids) => {
+  const conn = await collectionofficer.promise().getConnection();
+  const fail = (statusCode, message) => {
+    const err = new Error(message);
+    err.statusCode = statusCode;
+    return err;
+  };
+
+  try {
+    await conn.beginTransaction();
+
+    // Lock every open shift for the date so nothing changes underneath us.
+    const [openRows] = await conn.query(
+      `
+        SELECT id, isEnded
+        FROM collection_officer.collectioncentershift
+        WHERE assignDate = ? AND isClosed = 0
+        FOR UPDATE
+      `,
+      [date]
+    );
+
+    const openIds = new Set(openRows.map((r) => r.id));
+    const requestedIds = new Set(ids);
+
+    if (openRows.length === 0) {
+      throw fail(409, "The collection shift for this date is already closed.");
+    }
+
+    // The list the user saw must match the open shifts exactly (no stale / foreign ids).
+    const sameSet =
+      openIds.size === requestedIds.size &&
+      [...requestedIds].every((id) => openIds.has(id));
+    if (!sameSet) {
+      throw fail(409, "The centre list has changed. Please refresh and try again.");
+    }
+
+    if (openRows.some((r) => Number(r.isEnded) !== 1)) {
+      throw fail(409, "All centres must request shift closure before the shift can be ended.");
+    }
+
+    const [result] = await conn.query(
+      `
+        UPDATE collection_officer.collectioncentershift
+        SET isClosed = 1
+        WHERE id IN (?) AND assignDate = ? AND isClosed = 0 AND isEnded = 1
+      `,
+      [ids, date]
+    );
+
+    if (result.affectedRows !== ids.length) {
+      throw fail(409, "Some shifts could not be closed. Please refresh and try again.");
+    }
+
+    await conn.commit();
+    return { closedCount: result.affectedRows };
+  } catch (err) {
+    try {
+      await conn.rollback();
+    } catch (rbErr) {
+      console.error("Rollback failed while ending collection shift:", rbErr);
+    }
+    throw err;
+  } finally {
+    conn.release();
+  }
+};
