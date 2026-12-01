@@ -1796,7 +1796,7 @@ exports.downloadOrders = async (req, res) => {
     const toYMD = (d) =>
       new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Colombo" });
 
-    const fileName = `All Orders ordered between ${toYMD(filters.orderedFrom)} - ${toYMD(filters.orderedTo)}.xlsx`;
+    const fileName = `All Orders ${filters.confirmation} ordered between ${toYMD(filters.orderedFrom)} - ${toYMD(filters.orderedTo)}.xlsx`;
 
     res.setHeader(
       "Content-Disposition",
