@@ -685,6 +685,8 @@ exports.getDistributionCentreById = async (req, res) => {
       contact01: distributionCentre.contact01,
       code2: distributionCentre.code2,
       contact02: distributionCentre.contact02,
+      plotNumber: distributionCentre.plotNumber,
+      street: distributionCentre.street,
       city: distributionCentre.city,
       district: distributionCentre.district,
       province: distributionCentre.province,
