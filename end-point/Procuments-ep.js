@@ -1677,15 +1677,13 @@ function buildPayment(r) {
   const credit = Number(r.creditPaid || 0);
   const money = Number(r.moneyPaid || 0);
 
-  let breakdown = "";
-  if (method === "Card") {
-    breakdown = money > 0 ? `Card: ${money.toFixed(2)}` : "Card";
-  } else {
-    const parts = [];
-    if (money > 0) parts.push(`Cash: ${money.toFixed(2)}`);
-    if (credit > 0) parts.push(`Credit: ${credit.toFixed(2)}`);
-    breakdown = parts.length ? parts.join(" | ") : "—";
+  const parts = [];
+  if (money > 0) {
+    parts.push(`${method === "Card" ? "Card" : "Cash"}: ${money.toFixed(2)}`);
   }
+  if (credit > 0) parts.push(`Credit: ${credit.toFixed(2)}`);
+  const breakdown =
+    parts.length > 0 ? parts.join(" | ") : method === "Card" ? "Card" : "—";
 
   return { method, breakdown };
 }
@@ -1728,7 +1726,8 @@ exports.downloadOrders = async (req, res) => {
 
     rows.forEach((r, i) => {
       const pay = buildPayment(r);
-      const isConfirmed = Number(r.isConfirmed) === 1;
+      const isConfirmed =
+        Number(r.isConfirmed) === 1 || Number(r.isFinalized) === 1;
 
       const companyDisplay =
         r.customerType === "Retail" || !r.companyName
