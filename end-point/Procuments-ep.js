@@ -1676,12 +1676,31 @@ function buildPayment(r) {
 
   const credit = Number(r.creditPaid || 0);
   const money = Number(r.moneyPaid || 0);
+  const total = Number(r.amount || 0);
+  const paidEntirelyByCredit =
+    credit > 0 && money === 0 && total > 0 && credit >= total;
+  if (paidEntirelyByCredit) {
+    method = "Credit Balance";
+  }
+
+  const isPaid = Buffer.isBuffer(r.isPaid)
+    ? r.isPaid[0] === 1
+    : Number(r.isPaid) === 1;
+  if (method === "Card" && !isPaid) {
+    return { method, breakdown: "------" };
+  }
 
   const parts = [];
-  if (money > 0) {
-    parts.push(`${method === "Card" ? "Card" : "Cash"}: ${money.toFixed(2)}`);
+  if (method === "Credit Balance") {
+    parts.push(`Credit Balance: ${credit.toFixed(2)}`);
+  } else {
+    if (money > 0) {
+      parts.push(`${method === "Card" ? "Card" : "Cash"}: ${money.toFixed(2)}`);
+    } else if (method === "Cash" && credit > 0) {
+      parts.push("Cash: --");
+    }
+    if (credit > 0) parts.push(`Credit Balance: ${credit.toFixed(2)}`);
   }
-  if (credit > 0) parts.push(`Credit: ${credit.toFixed(2)}`);
   const breakdown =
     parts.length > 0 ? parts.join(" | ") : method === "Card" ? "Card" : "—";
 
@@ -1726,8 +1745,11 @@ exports.downloadOrders = async (req, res) => {
 
     rows.forEach((r, i) => {
       const pay = buildPayment(r);
-      const isConfirmed =
+      const hasConfirmedFlag =
         Number(r.isConfirmed) === 1 || Number(r.isFinalized) === 1;
+      const isConfirmed =
+        hasConfirmedFlag &&
+        (Number(r.isPackage) !== 1 || r.packingStatus !== "Todo");
 
       const companyDisplay =
         r.customerType === "Retail" || !r.companyName

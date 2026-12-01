@@ -2790,11 +2790,12 @@ exports.downloadOrdersDao = ({
         po.sheduleDate AS scheduleDate,
         o.fullName AS customerName,
         mu.buyerType AS customerType,
-        c.companyNameEnglish AS companyName,
+        mu.companyName AS companyName,
         o.delivaryMethod AS method,
         po.paymentMethod,
         po.creditPaid,
         po.moneyPaid,
+        po.isPaid,
         po.isConfirmed,
         po.isFinalized,
         po.fullTotal AS amount,
@@ -2814,8 +2815,6 @@ exports.downloadOrdersDao = ({
       FROM collection_officer.orders o
       LEFT JOIN collection_officer.processorders po ON o.id = po.orderId
       LEFT JOIN collection_officer.marketplaceusers mu ON o.userId = mu.id
-      LEFT JOIN collection_officer.distributedcompanycenter dcc ON o.assignCoMCenId = dcc.id
-      LEFT JOIN collection_officer.company c ON dcc.companyId = c.id
       WHERE 1=1
     `;
     const params = [];
@@ -2837,10 +2836,20 @@ exports.downloadOrdersDao = ({
       params.push(scheduledTo);
     }
 
+    const hasTodoPackage = `EXISTS (
+      SELECT 1
+      FROM collection_officer.orderpackage op3
+      WHERE op3.orderId = po.id AND op3.packingStatus = 'Todo'
+    )`;
+
     if (confirmation === "Confirmed") {
-      sql += " AND (po.isConfirmed = 1 OR po.isFinalized = 1)";
+      sql += ` AND (po.isConfirmed = 1 OR po.isFinalized = 1)
+        AND (COALESCE(o.isPackage, 0) <> 1 OR NOT ${hasTodoPackage})`;
     } else if (confirmation === "Not Confirmed") {
-      sql += " AND po.isConfirmed = 0 AND (po.isFinalized = 0 OR po.isFinalized IS NULL)";
+      sql += ` AND (
+        (COALESCE(po.isConfirmed, 0) = 0 AND COALESCE(po.isFinalized, 0) = 0)
+        OR (o.isPackage = 1 AND ${hasTodoPackage})
+      )`;
     }
 
     sql += " ORDER BY po.createdAt DESC";
