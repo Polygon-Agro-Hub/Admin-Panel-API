@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const MarketPlaceDao = require("../dao/MarketPlace-dao");
 const uploadFileToS3 = require("../middlewares/s3upload");
 const deleteFromS3 = require("../middlewares/s3delete");
@@ -176,6 +177,12 @@ exports.createCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
+    // Voucher flow
+    if (String(req.body.category || "").toLowerCase() === "voucher") {
+      return await createVoucher(req, res);
+    }
+
+    // Promo flow
     const coupen =
       await MarketPriceValidate.CreateCoupenValidation.validateAsync(req.body);
 
@@ -207,6 +214,55 @@ exports.createCoupen = async (req, res) => {
       status: false,
     });
   }
+};
+
+const generateVoucherCodes = (initialCode, count, exclude = new Set()) => {
+  const codes = new Set();
+  while (codes.size < count) {
+    const code = `${initialCode}${crypto.randomInt(10000, 100000)}`;
+    if (!exclude.has(code)) codes.add(code);
+  }
+  return [...codes];
+};
+
+const createVoucher = async (req, res) => {
+  const voucher =
+    await MarketPriceValidate.CreateVoucherValidation.validateAsync(req.body);
+
+  const initialCodeExists =
+    await MarketPlaceDao.checkVoucherInitialCodeExistsDAO(voucher.initialCode);
+  if (initialCodeExists) {
+    return res.status(409).json({
+      error: "Voucher with this initial code already exists",
+      status: false,
+    });
+  }
+
+  let codes = generateVoucherCodes(voucher.initialCode, voucher.generationCount);
+  const taken = new Set();
+  let existing = await MarketPlaceDao.getExistingCouponCodesDAO(codes);
+  for (let attempt = 0; existing.length && attempt < 5; attempt++) {
+    existing.forEach((c) => taken.add(c));
+    const kept = codes.filter((c) => !taken.has(c));
+    const extra = generateVoucherCodes(
+      voucher.initialCode,
+      voucher.generationCount - kept.length,
+      new Set([...kept, ...taken]),
+    );
+    codes = [...kept, ...extra];
+    existing = await MarketPlaceDao.getExistingCouponCodesDAO(codes);
+  }
+  if (existing.length) {
+    throw new Error("Could not generate unique voucher codes");
+  }
+
+  const result = await MarketPlaceDao.createVoucherDAO(voucher, codes);
+
+  return res.status(201).json({
+    message: "Vouchers created successfully",
+    result: { insertedCount: result.affectedRows, codes },
+    status: true,
+  });
 };
 
 exports.getAllCoupen = async (req, res) => {
