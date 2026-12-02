@@ -2740,7 +2740,13 @@ exports.updateCoupenStatus = async (req, res) => {
       return res.status(400).json({ error: "Invalid status" });
     }
 
-    const updated = await MarketPlaceDao.updateCoupenStatusDAO(id, status);
+    const modifyBy = req.user.userId;
+
+    const updated = await MarketPlaceDao.updateCoupenStatusDAO(
+      id,
+      status,
+      modifyBy,
+    );
 
     if (!updated) {
       return res

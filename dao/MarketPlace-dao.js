@@ -4030,15 +4030,15 @@ exports.updatePrices = (changes, modifyBy) => {
   });
 };
 
-exports.updateCoupenStatusDAO = (id, status) => {
+exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
   return new Promise((resolve, reject) => {
     const sql = `
       UPDATE coupon
-      SET status = ?
+      SET status = ?, modifyBy = ?
       WHERE id = ? AND status != 'Finished'
     `;
 
-    collectionofficer.query(sql, [status, id], (err, results) => {
+    collectionofficer.query(sql, [status, modifyBy, id], (err, results) => {
       if (err) {
         console.log(err);
         return reject(err);
