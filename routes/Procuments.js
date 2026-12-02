@@ -286,4 +286,16 @@ router.get(
   ProcumentsEP.downloadOrders
 );
 
+router.get(
+  "/get-end-collection-shift",
+  authMiddleware,
+  ProcumentsEP.getEndCollectionShift
+);
+
+router.post(
+  "/end-collection-shift",
+  authMiddleware,
+  ProcumentsEP.endCollectionShift
+);
+
 module.exports = router;

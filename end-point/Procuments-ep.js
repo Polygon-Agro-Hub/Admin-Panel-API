@@ -1662,34 +1662,50 @@ const formatDateTime = (d) => {
   return `${formatDate(date)} ${timePart}`; // 5 Nov 2024 1:55PM
 };
 
-const buildPayment = (row) => {
-  const total = Number(row.amount || 0);
-  const credit = Number(row.creditPaid || 0);
-  const card = Number(row.moneyPaid || 0);
-  const pm = (row.paymentMethod || "").trim().toLowerCase();
+function buildPayment(r) {
+  const methodRaw = (r.paymentMethod || "").toString().trim().toLowerCase();
 
-  let cash = Math.round((total - credit - card) * 100) / 100;
-  if (cash < 0) cash = 0;
+  let method = "Cash";
+  if (methodRaw.includes("card")) {
+    method = "Card";
+  } else if (methodRaw.includes("cash")) {
+    method = "Cash";
+  } else if (methodRaw) {
+    method = r.paymentMethod.charAt(0).toUpperCase() + r.paymentMethod.slice(1);
+  }
+
+  const credit = Number(r.creditPaid || 0);
+  const money = Number(r.moneyPaid || 0);
+  const total = Number(r.amount || 0);
+  const paidEntirelyByCredit =
+    credit > 0 && money === 0 && total > 0 && credit >= total;
+  if (paidEntirelyByCredit) {
+    method = "Credit Balance";
+  }
+
+  const isPaid = Buffer.isBuffer(r.isPaid)
+    ? r.isPaid[0] === 1
+    : Number(r.isPaid) === 1;
+  if (method === "Card" && !isPaid) {
+    return { method, breakdown: "------" };
+  }
 
   const parts = [];
-  if (credit > 0) parts.push({ label: "Credit Balance", amount: credit });
-  if (card > 0) parts.push({ label: "Card", amount: card });
-  if (cash > 0) parts.push({ label: "Cash", amount: cash });
-
-  if (parts.length === 0) {
-    const label = pm === "card" ? "Card" : pm === "cash" ? "Cash" : "";
-    return { method: label, breakdown: formatRs(0) };
+  if (method === "Credit Balance") {
+    parts.push(`Credit Balance: ${credit.toFixed(2)}`);
+  } else {
+    if (money > 0) {
+      parts.push(`${method === "Card" ? "Card" : "Cash"}: ${money.toFixed(2)}`);
+    } else if (method === "Cash" && credit > 0) {
+      parts.push("Cash: --");
+    }
+    if (credit > 0) parts.push(`Credit Balance: ${credit.toFixed(2)}`);
   }
+  const breakdown =
+    parts.length > 0 ? parts.join(" | ") : method === "Card" ? "Card" : "—";
 
-  if (parts.length === 1) {
-    return { method: parts[0].label, breakdown: formatRs(parts[0].amount) };
-  }
-
-  return {
-    method: parts.map((p) => p.label).join(" + "),
-    breakdown: parts.map((p) => `${p.label} ${formatRs(p.amount)}`).join("; "),
-  };
-};
+  return { method, breakdown };
+}
 
 const HEADERS = [
   "No.",
@@ -1720,21 +1736,37 @@ exports.downloadOrders = async (req, res) => {
 
     const rows = await procumentDao.downloadOrdersDao(filters);
 
-    // header row + data rows
     const aoa = [HEADERS];
+
+    const PLATFORM_MAP = {
+      Dash: "SalesDash",
+      Marketplace: "Polygon",
+    };
 
     rows.forEach((r, i) => {
       const pay = buildPayment(r);
-      const isConfirmed = Number(r.isConfirmed) === 1;
+      const hasConfirmedFlag =
+        Number(r.isConfirmed) === 1 || Number(r.isFinalized) === 1;
+      const isConfirmed =
+        hasConfirmedFlag &&
+        (Number(r.isPackage) !== 1 || r.packingStatus !== "Todo");
+
+      const companyDisplay =
+        r.customerType === "Retail" || !r.companyName
+          ? "—"
+          : r.companyName;
+
+      const platformDisplay =
+        PLATFORM_MAP[r.platform] || r.platform || "";
 
       aoa.push([
         String(i + 1).padStart(3, "0"),
         r.invNo || "",
-        r.platform || "",
+        platformDisplay,
         formatDate(r.scheduleDate),
         r.customerName || "",
         r.customerType || "",
-        r.companyName || "—",
+        companyDisplay,
         r.method || "",
         pay.method,
         pay.breakdown,
@@ -1747,10 +1779,9 @@ exports.downloadOrders = async (req, res) => {
 
     const worksheet = xlsx.utils.aoa_to_sheet(aoa);
 
-    // Amount column number format (#,##0.00)
     const range = xlsx.utils.decode_range(worksheet["!ref"]);
     for (let R = 1; R <= range.e.r; R++) {
-      const cell = worksheet[xlsx.utils.encode_cell({ r: R, c: AMOUNT_COL })];
+      const cell = worksheet[xlsx.utils.encode_cell({ r: R, c: AMOUNT_COL })]; 
       if (cell) cell.z = "#,##0.00";
     }
 
@@ -1765,7 +1796,7 @@ exports.downloadOrders = async (req, res) => {
     const toYMD = (d) =>
       new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Colombo" });
 
-    const fileName = `All Orders ordered between ${toYMD(filters.orderedFrom)} - ${toYMD(filters.orderedTo)}.xlsx`;
+    const fileName = `All Orders ${filters.confirmation} ordered between ${toYMD(filters.orderedFrom)} - ${toYMD(filters.orderedTo)}.xlsx`;
 
     res.setHeader(
       "Content-Disposition",
@@ -1779,5 +1810,51 @@ exports.downloadOrders = async (req, res) => {
     }
     console.error("Error generating orders excel:", err);
     res.status(500).send("An error occurred while generating the file.");
+  }
+};
+
+exports.getEndCollectionShift = async (req, res) => {
+  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+  console.log(fullUrl);
+  try {
+    const { date } =
+      await ProcumentsValidateSchema.getEndCollectionShiftSchema.validateAsync(
+        req.query,
+      );
+
+    const result = await procumentDao.getEndCollectionShiftDao(date);
+    res.status(200).json(result);
+  } catch (err) {
+    if (err.isJoi) {
+      return res.status(400).json({ error: err.details[0].message });
+    }
+    console.error("Error fetching end collection shifts:", err);
+    res.status(500).json({ error: "An error occurred while fetching collection shifts." });
+  }
+};
+
+
+exports.endCollectionShift = async (req, res) => {
+  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+  console.log(fullUrl);
+  try {
+    const { date, ids } =
+      await ProcumentsValidateSchema.endCollectionShiftSchema.validateAsync(req.body);
+
+    const result = await procumentDao.endCollectionShiftDao(date, ids);
+    res.status(200).json({
+      status: true,
+      message: "Collection shift ended successfully.",
+      ...result,
+    });
+  } catch (err) {
+    if (err.isJoi) {
+      return res.status(400).json({ status: false, error: err.details[0].message });
+    }
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ status: false, error: err.message });
+    }
+    console.error("Error ending collection shift:", err);
+    res.status(500).json({ status: false, error: "An error occurred while ending the collection shift." });
   }
 };

@@ -99,8 +99,8 @@ exports.createDistributionCenter = (data) => {
   return new Promise((resolve, reject) => {
     const sql1 = `
       INSERT INTO distributedcenter 
-      (centerName, contact01, code1, contact02, code2, latitude, longitude, email, country, province, district, city, regCode)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (centerName, contact01, code1, contact02, code2, latitude, longitude, email, country, province, district, city, plotNumber, street, regCode)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     const values1 = [
@@ -116,6 +116,8 @@ exports.createDistributionCenter = (data) => {
       data.province,
       data.district,
       data.city,
+      data.plotNumber || null,
+      data.street || null,
       data.regCode,
     ];
 
@@ -623,7 +625,7 @@ exports.checkPhoneExistExceptId = (phone, id) => {
 exports.GetAllCompanyList = () => {
   return new Promise((resolve, reject) => {
     const sql =
-      "SELECT id, companyNameEnglish FROM company WHERE company.isDistributed = 1 ORDER BY companyNameEnglish ASC";
+      "SELECT id, companyNameEnglish FROM company WHERE company.isDistributed = 1 ORDER BY CASE WHEN companyNameEnglish = 'Polygon Holdings Private Limited' THEN 0 ELSE 1 END, companyNameEnglish ASC";
     collectionofficer.query(sql, (err, results) => {
       if (err) {
         return reject(err);
@@ -792,6 +794,8 @@ exports.getDistributionCentreById = (id) => {
         dc.contact01,
         dc.code2,
         dc.contact02,
+        dc.plotNumber,
+        dc.street,
         dc.city,
         dc.district,
         dc.province,
@@ -856,6 +860,8 @@ exports.updateDistributionCentreById = (id, updateData) => {
         contact01 = ?,
         code2 = ?,
         contact02 = ?,
+        plotNumber = ?,
+        street = ?,
         city = ?,
         district = ?,
         province = ?,
@@ -873,6 +879,8 @@ exports.updateDistributionCentreById = (id, updateData) => {
       updateData.contact1,
       updateData.contact2Code,
       updateData.contact2,
+      updateData.plotNumber || null,
+      updateData.street || null,
       updateData.city,
       updateData.district,
       updateData.province,
