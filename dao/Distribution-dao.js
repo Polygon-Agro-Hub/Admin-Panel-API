@@ -225,14 +225,14 @@ exports.getAllDistributionCentre = (
       searchParams.push(city);
     }
 
-    if (company) {
+    if (company) {  
       whereClause += " AND c.companyNameEnglish = ?";
       searchParams.push(company);
     }
 
     // Add where clause to both count and main SQL
     countSql += whereClause;
-    sql += whereClause + " ORDER BY dcc.createdAt ASC LIMIT ? OFFSET ?";
+    sql += whereClause + " ORDER BY dc.regCode ASC, dc.createdAt ASC LIMIT ? OFFSET ?";
     const dataParams = [...searchParams, limit, offset];
 
     collectionofficer.query(
