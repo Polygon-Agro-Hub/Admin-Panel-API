@@ -286,13 +286,15 @@ exports.getAllCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    const { page, limit, status, types, searchText } =
+    const { page, limit, category, status, types, searchText } =
       await MarketPriceValidate.couponQuaryParamSchema.validateAsync(req.query);
 
     const offset = (page - 1) * limit;
+
     const { total, items } = await MarketPlaceDao.getAllCoupenDAO(
       limit,
       offset,
+      category,
       status,
       types,
       searchText,
@@ -300,9 +302,14 @@ exports.getAllCoupen = async (req, res) => {
 
     res.json({ total, items });
   } catch (error) {
-    console.error("Error fetching marketplace items:", error);
+    console.error("Error fetching coupons:", error);
+
+    if (error.isJoi) {
+      return res.status(400).json({ error: error.details[0].message });
+    }
+
     return res.status(500).json({
-      error: "An error occurred while fetching marketplace items",
+      error: "An error occurred while fetching coupons",
     });
   }
 };
@@ -2721,5 +2728,31 @@ exports.checkPriceListIds = async (req, res) => {
     if (error.isJoi) return res.status(400).json({ error: error.details[0].message });
     console.error("Error checking price list IDs:", error);
     return res.status(500).json({ error: "An error occurred while checking product IDs" });
+  }
+};
+
+exports.updateCoupenStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (!["Enabled", "Disabled"].includes(status)) {
+      return res.status(400).json({ error: "Invalid status" });
+    }
+
+    const updated = await MarketPlaceDao.updateCoupenStatusDAO(id, status);
+
+    if (!updated) {
+      return res
+        .status(404)
+        .json({ error: "Coupon not found or already finished" });
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Error updating coupon status:", error);
+    return res
+      .status(500)
+      .json({ error: "An error occurred while updating coupon status" });
   }
 };
