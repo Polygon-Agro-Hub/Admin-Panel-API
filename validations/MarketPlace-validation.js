@@ -52,6 +52,9 @@ exports.CreateVoucherValidation = Joi.object({
     "number.base": "Orders allowed per voucher must be an integer",
   }),
   fixDiscount: Joi.number().positive().required(),
+  applicatedTo: Joi.string()
+    .valid("Package Orders Only", "Entire Order Value")
+    .required(),
   status: Joi.string().required(),
   checkLimit: Joi.boolean().required(),
   priceLimit: Joi.number().min(0).optional().allow(null),

@@ -266,10 +266,10 @@ exports.deleteMarketplaceItem = async (id) => {
   });
 };
 
-exports.createCoupenDAO = async (coupen) => {
+exports.createCoupenDAO = async (coupen, modifyBy) => {
   return new Promise((resolve, reject) => {
     const sql =
-      "INSERT INTO coupon (code, type, percentage, status, checkLimit, priceLimit, fixDiscount, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+      "INSERT INTO coupon (code, type, percentage, status, checkLimit, priceLimit, fixDiscount, startDate, endDate, modifyBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     const values = [
       coupen.code,
       coupen.type,
@@ -280,6 +280,7 @@ exports.createCoupenDAO = async (coupen) => {
       coupen.fixDiscount,
       coupen.startDate,
       coupen.endDate,
+      modifyBy,
     ];
 
     collectionofficer.query(sql, values, (err, results) => {
@@ -318,13 +319,14 @@ exports.getExistingCouponCodesDAO = (codes) => {
   });
 };
 
-exports.createVoucherDAO = (voucher, codes) => {
+exports.createVoucherDAO = (voucher, codes, modifyBy) => {
   return new Promise((resolve, reject) => {
     const sql = `
       INSERT INTO coupon
-        (code, category, type, percentage, status, checkLimit, priceLimit, fixDiscount, allowCount, startDate, endDate)
+        (code, category, type, percentage, status, checkLimit, priceLimit, fixDiscount, allowCount, applicatedTo, startDate, endDate, modifyBy)
       VALUES ?
     `;
+    const now = new Date();
     const rows = codes.map((code) => [
       code,
       "Vouchers",
@@ -335,8 +337,10 @@ exports.createVoucherDAO = (voucher, codes) => {
       voucher.checkLimit ? voucher.priceLimit ?? null : null,
       voucher.fixDiscount,
       voucher.allowCount,
+      voucher.applicatedTo,
       voucher.startDate,
       voucher.endDate,
+      modifyBy,
     ]);
 
     collectionofficer.query(sql, [rows], (err, results) => {
@@ -2745,20 +2749,22 @@ exports.getCoupenDAO = async (coupenId) => {
   });
 };
 
-exports.updateCoupenDAO = async (coupen) => {
+exports.updateCoupenDAO = async (coupen, modifyBy) => {
   return new Promise((resolve, reject) => {
     const sql = `
-      UPDATE coupon 
-      SET 
-        code = ?, 
-        type = ?, 
-        percentage = ?, 
-        status = ?, 
-        checkLimit = ?, 
-        priceLimit = ?, 
-        fixDiscount = ?, 
-        startDate = ?, 
-        endDate = ?
+      UPDATE coupon
+      SET
+        code = ?,
+        type = ?,
+        percentage = ?,
+        status = ?,
+        checkLimit = ?,
+        priceLimit = ?,
+        fixDiscount = ?,
+        startDate = ?,
+        endDate = ?,
+        modifyBy = ?,
+        modifyAt = NOW()
       WHERE id = ?
     `;
 
@@ -2772,6 +2778,7 @@ exports.updateCoupenDAO = async (coupen) => {
       coupen.fixDiscount,
       coupen.startDate,
       coupen.endDate,
+      modifyBy,
       coupen.id,
     ];
 

@@ -194,7 +194,10 @@ exports.createCoupen = async (req, res) => {
       });
     }
 
-    const result = await MarketPlaceDao.createCoupenDAO(coupen);
+    const result = await MarketPlaceDao.createCoupenDAO(
+      coupen,
+      req.user?.userId,
+    );
 
     return res.status(201).json({
       message: "coupen created successfully",
@@ -216,6 +219,12 @@ exports.createCoupen = async (req, res) => {
   }
 };
 
+// frontend label -> DB enum('Package Only','Entire Value')
+const APPLICATED_TO_MAP = {
+  "Package Orders Only": "Package Only",
+  "Entire Order Value": "Entire Value",
+};
+
 const generateVoucherCodes = (initialCode, count, exclude = new Set()) => {
   const codes = new Set();
   while (codes.size < count) {
@@ -228,6 +237,9 @@ const generateVoucherCodes = (initialCode, count, exclude = new Set()) => {
 const createVoucher = async (req, res) => {
   const voucher =
     await MarketPriceValidate.CreateVoucherValidation.validateAsync(req.body);
+
+  // frontend label -> DB enum value
+  voucher.applicatedTo = APPLICATED_TO_MAP[voucher.applicatedTo];
 
   const initialCodeExists =
     await MarketPlaceDao.checkVoucherInitialCodeExistsDAO(voucher.initialCode);
@@ -256,7 +268,11 @@ const createVoucher = async (req, res) => {
     throw new Error("Could not generate unique voucher codes");
   }
 
-  const result = await MarketPlaceDao.createVoucherDAO(voucher, codes);
+  const result = await MarketPlaceDao.createVoucherDAO(
+    voucher,
+    codes,
+    req.user?.userId,
+  );
 
   return res.status(201).json({
     message: "Vouchers created successfully",
@@ -2016,7 +2032,10 @@ exports.updateCoupen = async (req, res) => {
     const coupen =
       await MarketPriceValidate.updateCoupenValidation.validateAsync(req.body);
 
-    const result = await MarketPlaceDao.updateCoupenDAO(coupen);
+    const result = await MarketPlaceDao.updateCoupenDAO(
+      coupen,
+      req.user?.userId,
+    );
 
     return res.status(201).json({
       message: "coupen created successfully",
