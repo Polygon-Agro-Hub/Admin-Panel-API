@@ -280,6 +280,11 @@ exports.updateTargetQty = async (req, res) => {
       }
     }
 
+    const shiftExists = await TargetDAO.checkCenterShiftExistsDao(companyCenterId, date);
+    if (!shiftExists) {
+      await TargetDAO.addCenterShiftDao(companyCenterId, date);
+    }
+
     console.log("Successfully retrieved target crop verity");
     res
       .status(200)
@@ -340,6 +345,11 @@ exports.addNewCenterTarget = async (req, res) => {
         date
       );
       // }
+    }
+
+    const shiftExists = await TargetDAO.checkCenterShiftExistsDao(companyCenterId, date);
+    if (!shiftExists) {
+      await TargetDAO.addCenterShiftDao(companyCenterId, date);
     }
 
     console.log("Successfully retrieved target crop verity");
