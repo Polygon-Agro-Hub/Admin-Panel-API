@@ -270,13 +270,15 @@ exports.getAllCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    const { page, limit, status, types, searchText } =
+    const { page, limit, category, status, types, searchText } =
       await MarketPriceValidate.couponQuaryParamSchema.validateAsync(req.query);
 
     const offset = (page - 1) * limit;
+
     const { total, items } = await MarketPlaceDao.getAllCoupenDAO(
       limit,
       offset,
+      category,
       status,
       types,
       searchText,
@@ -284,9 +286,14 @@ exports.getAllCoupen = async (req, res) => {
 
     res.json({ total, items });
   } catch (error) {
-    console.error("Error fetching marketplace items:", error);
+    console.error("Error fetching coupons:", error);
+
+    if (error.isJoi) {
+      return res.status(400).json({ error: error.details[0].message });
+    }
+
     return res.status(500).json({
-      error: "An error occurred while fetching marketplace items",
+      error: "An error occurred while fetching coupons",
     });
   }
 };
