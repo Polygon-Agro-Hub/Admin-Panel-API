@@ -20,18 +20,49 @@ exports.AddProductValidation = Joi.object({
 exports.CreateCoupenValidation = Joi.object({
   code: Joi.string().required(),
   type: Joi.string().required(),
-  percentage: Joi.number().min(0).max(100).optional(),
+  percentage: Joi.number().min(0).max(100).optional().allow(null),
   status: Joi.string().required(),
   checkLimit: Joi.boolean().required(),
   startDate: Joi.date().required(),
   endDate: Joi.date().required(),
-  priceLimit: Joi.number().min(0).optional(),
-  fixDiscount: Joi.number().min(0).optional(),
+  priceLimit: Joi.number().min(0).optional().allow(null),
+  fixDiscount: Joi.number().min(0).optional().allow(null),
+  category: Joi.string().optional().allow(null, ""),
+});
+
+exports.CreateVoucherValidation = Joi.object({
+  category: Joi.string().required(),
+  initialCode: Joi.string()
+    .trim()
+    .pattern(/^[A-Za-z0-9]{1,4}$/)
+    .required()
+    .messages({
+      "string.pattern.base":
+        "Initial code must be 1 to 4 letters or numbers",
+    }),
+  generationCount: Joi.number().integer().min(1).max(1000).required()
+    .messages({
+      "number.min": "Generation count cannot be 0",
+      "number.integer": "Generation count must be an integer",
+      "number.base": "Generation count must be an integer",
+    }),
+  allowCount: Joi.number().integer().min(1).required().messages({
+    "number.min": "Orders allowed per voucher cannot be 0",
+    "number.integer": "Orders allowed per voucher must be an integer",
+    "number.base": "Orders allowed per voucher must be an integer",
+  }),
+  fixDiscount: Joi.number().positive().required(),
+  status: Joi.string().required(),
+  checkLimit: Joi.boolean().required(),
+  priceLimit: Joi.number().min(0).optional().allow(null),
+  startDate: Joi.date().required(),
+  endDate: Joi.date().min(Joi.ref("startDate")).required(),
 });
 
 exports.couponQuaryParamSchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(10),
+  category: Joi.string().valid("Promos", "Vouchers").required(),
   status: Joi.string().optional(),
   types: Joi.string().optional(),
   searchText: Joi.string().optional(),

@@ -448,7 +448,7 @@ exports.getCompanyDetails = () => {
       FROM 
         company c
       WHERE c.status = 1 AND c.isDistributed = true
-      ORDER BY c.companyNameEnglish ASC 
+      ORDER BY CASE WHEN c.id = 2 THEN 0 ELSE 1 END, c.companyNameEnglish ASC
     `;
 
     collectionofficer.query(sql, (err, results) => {
