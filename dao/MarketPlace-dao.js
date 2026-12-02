@@ -326,7 +326,6 @@ exports.createVoucherDAO = (voucher, codes, modifyBy) => {
         (code, category, type, percentage, status, checkLimit, priceLimit, fixDiscount, allowCount, applicatedTo, startDate, endDate, modifyBy)
       VALUES ?
     `;
-    const now = new Date();
     const rows = codes.map((code) => [
       code,
       "Vouchers",
@@ -341,60 +340,6 @@ exports.createVoucherDAO = (voucher, codes, modifyBy) => {
       voucher.startDate,
       voucher.endDate,
       modifyBy,
-    ]);
-
-    collectionofficer.query(sql, [rows], (err, results) => {
-      if (err) return reject(err);
-      resolve(results);
-    });
-  });
-};
-
-exports.checkVoucherInitialCodeExistsDAO = (initialCode) => {
-  return new Promise((resolve, reject) => {
-    const sql = `
-      SELECT id
-      FROM coupon
-      WHERE category = 'Vouchers' AND code REGEXP ?
-      LIMIT 1
-    `;
-    collectionofficer.query(sql, [`^${initialCode}[0-9]{5}$`], (err, results) => {
-      if (err) return reject(err);
-      resolve(results.length > 0);
-    });
-  });
-};
-
-exports.getExistingCouponCodesDAO = (codes) => {
-  return new Promise((resolve, reject) => {
-    if (!codes.length) return resolve([]);
-    const sql = `SELECT code FROM coupon WHERE code IN (?)`;
-    collectionofficer.query(sql, [codes], (err, results) => {
-      if (err) return reject(err);
-      resolve(results.map((r) => r.code));
-    });
-  });
-};
-
-exports.createVoucherDAO = (voucher, codes) => {
-  return new Promise((resolve, reject) => {
-    const sql = `
-      INSERT INTO coupon
-        (code, category, type, percentage, status, checkLimit, priceLimit, fixDiscount, allowCount, startDate, endDate)
-      VALUES ?
-    `;
-    const rows = codes.map((code) => [
-      code,
-      "Vouchers",
-      "Fixed Amount",
-      null,
-      voucher.status,
-      voucher.checkLimit,
-      voucher.checkLimit ? voucher.priceLimit ?? null : null,
-      voucher.fixDiscount,
-      voucher.allowCount,
-      voucher.startDate,
-      voucher.endDate,
     ]);
 
     collectionofficer.query(sql, [rows], (err, results) => {
