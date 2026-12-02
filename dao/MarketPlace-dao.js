@@ -421,9 +421,10 @@ exports.getAllCoupenDAO = (
     let dataSql = `
       SELECT
         c.*,
-        c.createdAt AS modifiedAt,
-        NULL AS modifiedBy
+        c.modifyAt AS modifiedAt,
+        au.userName AS modifiedBy
       FROM coupon c
+      LEFT JOIN agro_world_admin.adminusers au ON c.modifyBy = au.id
       WHERE c.category = ?
     `;
 
