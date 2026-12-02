@@ -2731,6 +2731,8 @@ exports.checkPriceListIds = async (req, res) => {
   }
 };
 
+
+
 exports.updateCoupenStatus = async (req, res) => {
   try {
     const { id } = req.params;
