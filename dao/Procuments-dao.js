@@ -2974,8 +2974,12 @@ exports.endCollectionShiftDao = async (date, ids) => {
       throw fail(409, "Some shifts could not be closed. Please refresh and try again.");
     }
 
+    // Calculate tomorrow's shortages; runs in the same transaction, so a failure rolls back the shift close too.
+    const [shortageResult] = await conn.query("CALL collection_officer.process_shortages()");
+    const shortagesInserted = shortageResult?.[0]?.[0]?.records_inserted ?? 0;
+
     await conn.commit();
-    return { closedCount: result.affectedRows };
+    return { closedCount: result.affectedRows, shortagesInserted };
   } catch (err) {
     try {
       await conn.rollback();
