@@ -4022,3 +4022,21 @@ exports.updatePrices = (changes, modifyBy) => {
     });
   });
 };
+
+exports.updateCoupenStatusDAO = (id, status) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+      UPDATE coupon
+      SET status = ?
+      WHERE id = ? AND status != 'Finished'
+    `;
+
+    collectionofficer.query(sql, [status, id], (err, results) => {
+      if (err) {
+        console.log(err);
+        return reject(err);
+      }
+      resolve(results.affectedRows > 0);
+    });
+  });
+};
