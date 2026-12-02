@@ -292,62 +292,80 @@ exports.createCoupenDAO = async (coupen) => {
   });
 };
 
-exports.getAllCoupenDAO = (limit, offset, status, types, searchText) => {
+exports.getAllCoupenDAO = (
+  limit,
+  offset,
+  category,
+  status,
+  types,
+  searchText,
+) => {
   return new Promise((resolve, reject) => {
-    let countParms = [];
-    let dataParms = [];
-    let countSql = " SELECT COUNT(*) AS total FROM coupon WHERE 1=1  ";
+    let countParms = [category];
+    let dataParms = [category];
+
+    let countSql = `
+      SELECT COUNT(*) AS total
+      FROM coupon c
+      WHERE c.category = ?
+    `;
+
     let dataSql = `
-      SELECT *
-      FROM coupon
-      WHERE 1=1
+      SELECT
+        c.*,
+        c.createdAt AS modifiedAt,
+        NULL AS modifiedBy
+      FROM coupon c
+      WHERE c.category = ?
     `;
 
     if (status) {
-      countSql += " AND status = ? ";
-      dataSql += ` AND status = ? `;
+      countSql += " AND c.status = ? ";
+      dataSql += " AND c.status = ? ";
       countParms.push(status);
       dataParms.push(status);
     }
 
     if (searchText) {
-      countSql += " AND code LIKE ? ";
-      dataSql += " AND code LIKE ? ";
+      countSql += " AND c.code LIKE ? ";
+      dataSql += " AND c.code LIKE ? ";
       const searchPattern = `%${searchText}%`;
       countParms.push(searchPattern);
       dataParms.push(searchPattern);
     }
 
-    if (types) {
-      countSql += " AND type = ? ";
-      dataSql += ` AND type = ? `;
+    // Type filter only applies to promos
+    if (types && category === "Promos") {
+      countSql += " AND c.type = ? ";
+      dataSql += " AND c.type = ? ";
       countParms.push(types);
       dataParms.push(types);
     }
 
-    dataSql += ` ORDER BY createdAt DESC, id DESC LIMIT ? OFFSET ? `;
+    dataSql += `
+      ORDER BY c.createdAt DESC, c.id DESC
+      LIMIT ? OFFSET ?
+    `;
     dataParms.push(limit);
     dataParms.push(offset);
 
     collectionofficer.query(countSql, countParms, (countErr, countResults) => {
       if (countErr) {
         console.log(countErr);
-
-        reject(countErr);
-      } else {
-        collectionofficer.query(dataSql, dataParms, (dataErr, dataResults) => {
-          if (dataErr) {
-            console.log(dataErr);
-
-            reject(dataErr);
-          } else {
-            resolve({
-              total: countResults[0].total,
-              items: dataResults,
-            });
-          }
-        });
+        return reject(countErr);
       }
+
+      collectionofficer.query(dataSql, dataParms, (dataErr, dataResults) => {
+        if (dataErr) {
+          console.log(dataErr);
+          return reject(dataErr);
+        }
+
+        resolve({
+          total: countResults[0].total,
+          items: dataResults,
+        });
+      });
     });
   });
 };
