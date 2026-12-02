@@ -4034,7 +4034,7 @@ exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
   return new Promise((resolve, reject) => {
     const sql = `
       UPDATE coupon
-      SET status = ?, modifyBy = ?
+      SET status = ?, modifyBy = ?, modifyAt = NOW()
       WHERE id = ? AND status != 'Finished'
     `;
 
