@@ -270,6 +270,71 @@ exports.addNewCenterTargetDao = (
   });
 };
 
+// Existing dailytarget row id for this centre + variety + grade + date, or null.
+// Used so a bulk save updates an already-assigned grade instead of inserting a duplicate.
+exports.findCenterTargetIdDao = (companyCenterId, varietyId, grade, date) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+         SELECT id
+         FROM dailytarget
+         WHERE companyCenterId = ? AND varietyId = ? AND grade = ? AND DATE(date) = ?
+         ORDER BY id ASC
+         LIMIT 1
+      `;
+
+    const dateParam = new Date(date).toISOString().split("T")[0];
+
+    collectionofficer.query(
+      sql,
+      [companyCenterId, varietyId, grade, dateParam],
+      (err, results) => {
+        if (err) {
+          return reject(err);
+        }
+        resolve(results.length > 0 ? results[0].id : null);
+      }
+    );
+  });
+};
+
+exports.checkCenterShiftExistsDao = (comCenId, date) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+            SELECT id
+            FROM collection_officer.collectioncentershift
+            WHERE comCenId = ? AND DATE(assignDate) = ?
+            LIMIT 1
+        `;
+
+    const dateParam = new Date(date).toISOString().split("T")[0];
+
+    collectionofficer.query(sql, [comCenId, dateParam], (err, results) => {
+      if (err) {
+        return reject(err);
+      }
+      resolve(results.length > 0);
+    });
+  });
+};
+
+exports.addCenterShiftDao = (comCenId, date) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+            INSERT INTO collection_officer.collectioncentershift (comCenId, assignDate, isEnded)
+            VALUES (?, ?, 0)
+        `;
+
+    const dateParam = new Date(date).toISOString().split("T")[0];
+
+    collectionofficer.query(sql, [comCenId, dateParam], (err, results) => {
+      if (err) {
+        return reject(err);
+      }
+      resolve(results);
+    });
+  });
+};
+
 // exports.getCompanyCenterIDDao = (companyId, centerId) => {
 //   return new Promise((resolve, reject) => {
 //     console.log(

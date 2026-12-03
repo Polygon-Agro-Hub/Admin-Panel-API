@@ -369,4 +369,10 @@ router.get("/get-price-list/:type", marketPlaceEp.getPriceList);
 router.post("/upload-price-list/:type", marketPlaceEp.uploadPriceList);
 router.post("/check-price-list-ids/:type", marketPlaceEp.checkPriceListIds);
 
+router.patch(
+  "/update-coupen-status/:id",
+  authMiddleware,
+  marketPlaceEp.updateCoupenStatus,
+);
+
 module.exports = router;
