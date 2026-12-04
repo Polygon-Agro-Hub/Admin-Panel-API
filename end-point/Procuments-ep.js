@@ -1702,7 +1702,7 @@ function buildPayment(r) {
     if (credit > 0) parts.push(`Credit Balance: ${credit.toFixed(2)}`);
   }
   const breakdown =
-    parts.length > 0 ? parts.join(" | ") : method === "Card" ? "Card" : "—";
+    parts.length > 0 ? parts.join(" | ") : method === "Card" ? "Card" : "------";
 
   return { method, breakdown };
 }
