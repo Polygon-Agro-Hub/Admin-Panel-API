@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const MarketPlaceDao = require("../dao/MarketPlace-dao");
 const uploadFileToS3 = require("../middlewares/s3upload");
 const deleteFromS3 = require("../middlewares/s3delete");
@@ -176,6 +177,12 @@ exports.createCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
+    // Voucher flow
+    if (String(req.body.category || "").toLowerCase() === "voucher") {
+      return await createVoucher(req, res);
+    }
+
+    // Promo flow
     const coupen =
       await MarketPriceValidate.CreateCoupenValidation.validateAsync(req.body);
 
@@ -187,7 +194,10 @@ exports.createCoupen = async (req, res) => {
       });
     }
 
-    const result = await MarketPlaceDao.createCoupenDAO(coupen);
+    const result = await MarketPlaceDao.createCoupenDAO(
+      coupen,
+      req.user?.userId,
+    );
 
     return res.status(201).json({
       message: "coupen created successfully",
@@ -209,18 +219,82 @@ exports.createCoupen = async (req, res) => {
   }
 };
 
+// frontend label -> DB enum('Package Only','Entire Value')
+const APPLICATED_TO_MAP = {
+  "Package Orders Only": "Package Only",
+  "Entire Order Value": "Entire Value",
+};
+
+const generateVoucherCodes = (initialCode, count, exclude = new Set()) => {
+  const codes = new Set();
+  while (codes.size < count) {
+    const code = `${initialCode}${crypto.randomInt(10000, 100000)}`;
+    if (!exclude.has(code)) codes.add(code);
+  }
+  return [...codes];
+};
+
+const createVoucher = async (req, res) => {
+  const voucher =
+    await MarketPriceValidate.CreateVoucherValidation.validateAsync(req.body);
+
+  // frontend label -> DB enum value
+  voucher.applicatedTo = APPLICATED_TO_MAP[voucher.applicatedTo];
+
+  const initialCodeExists =
+    await MarketPlaceDao.checkVoucherInitialCodeExistsDAO(voucher.initialCode);
+  if (initialCodeExists) {
+    return res.status(409).json({
+      error: "Voucher with this initial code already exists",
+      status: false,
+    });
+  }
+
+  let codes = generateVoucherCodes(voucher.initialCode, voucher.generationCount);
+  const taken = new Set();
+  let existing = await MarketPlaceDao.getExistingCouponCodesDAO(codes);
+  for (let attempt = 0; existing.length && attempt < 5; attempt++) {
+    existing.forEach((c) => taken.add(c));
+    const kept = codes.filter((c) => !taken.has(c));
+    const extra = generateVoucherCodes(
+      voucher.initialCode,
+      voucher.generationCount - kept.length,
+      new Set([...kept, ...taken]),
+    );
+    codes = [...kept, ...extra];
+    existing = await MarketPlaceDao.getExistingCouponCodesDAO(codes);
+  }
+  if (existing.length) {
+    throw new Error("Could not generate unique voucher codes");
+  }
+
+  const result = await MarketPlaceDao.createVoucherDAO(
+    voucher,
+    codes,
+    req.user?.userId,
+  );
+
+  return res.status(201).json({
+    message: "Vouchers created successfully",
+    result: { insertedCount: result.affectedRows, codes },
+    status: true,
+  });
+};
+
 exports.getAllCoupen = async (req, res) => {
   try {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    const { page, limit, status, types, searchText } =
+    const { page, limit, category, status, types, searchText } =
       await MarketPriceValidate.couponQuaryParamSchema.validateAsync(req.query);
 
     const offset = (page - 1) * limit;
+
     const { total, items } = await MarketPlaceDao.getAllCoupenDAO(
       limit,
       offset,
+      category,
       status,
       types,
       searchText,
@@ -228,9 +302,14 @@ exports.getAllCoupen = async (req, res) => {
 
     res.json({ total, items });
   } catch (error) {
-    console.error("Error fetching marketplace items:", error);
+    console.error("Error fetching coupons:", error);
+
+    if (error.isJoi) {
+      return res.status(400).json({ error: error.details[0].message });
+    }
+
     return res.status(500).json({
-      error: "An error occurred while fetching marketplace items",
+      error: "An error occurred while fetching coupons",
     });
   }
 };
@@ -1960,7 +2039,10 @@ exports.updateCoupen = async (req, res) => {
     const coupen =
       await MarketPriceValidate.updateCoupenValidation.validateAsync(req.body);
 
-    const result = await MarketPlaceDao.updateCoupenDAO(coupen);
+    const result = await MarketPlaceDao.updateCoupenDAO(
+      coupen,
+      req.user?.userId,
+    );
 
     return res.status(201).json({
       message: "coupen created successfully",
@@ -2646,5 +2728,39 @@ exports.checkPriceListIds = async (req, res) => {
     if (error.isJoi) return res.status(400).json({ error: error.details[0].message });
     console.error("Error checking price list IDs:", error);
     return res.status(500).json({ error: "An error occurred while checking product IDs" });
+  }
+};
+
+
+
+exports.updateCoupenStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (!["Enabled", "Disabled"].includes(status)) {
+      return res.status(400).json({ error: "Invalid status" });
+    }
+
+    const modifyBy =  req.user?.userId
+
+    const updated = await MarketPlaceDao.updateCoupenStatusDAO(
+      id,
+      status,
+      modifyBy,
+    );
+
+    if (!updated) {
+      return res
+        .status(404)
+        .json({ error: "Coupon not found or already finished" });
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Error updating coupon status:", error);
+    return res
+      .status(500)
+      .json({ error: "An error occurred while updating coupon status" });
   }
 };

@@ -280,6 +280,11 @@ exports.updateTargetQty = async (req, res) => {
       }
     }
 
+    const shiftExists = await TargetDAO.checkCenterShiftExistsDao(companyCenterId, date);
+    if (!shiftExists) {
+      await TargetDAO.addCenterShiftDao(companyCenterId, date);
+    }
+
     console.log("Successfully retrieved target crop verity");
     res
       .status(200)
@@ -307,39 +312,47 @@ exports.addNewCenterTarget = async (req, res) => {
     const date = req.body.date;
     const cropsData = req.body.crop;
 
-    let resultA;
-    let resultB;
-    let resultC;
-    for (let i = 0; i < cropsData.length; i++) {
-      // if (cropsData[i].targetA !== 0) {
-      resultA = await TargetDAO.addNewCenterTargetDao(
-        companyCenterId,
-        cropsData[i].varietyId,
-        "A",
-        cropsData[i].targetA,
-        date
-      );
-      // }
+    if (!Array.isArray(cropsData) || cropsData.length === 0) {
+      return res.status(400).json({ status: false, message: "No crops to assign" });
+    }
 
-      // if (cropsData[i].targetB !== 0) {
-      resultB = await TargetDAO.addNewCenterTargetDao(
-        companyCenterId,
-        cropsData[i].varietyId,
-        "B",
-        cropsData[i].targetB,
-        date
-      );
-      // }
+    const grades = [
+      { grade: "A", key: "targetA" },
+      { grade: "B", key: "targetB" },
+      { grade: "C", key: "targetC" },
+    ];
 
-      // if (cropsData[i].targetC !== 0) {
-      resultC = await TargetDAO.addNewCenterTargetDao(
-        companyCenterId,
-        cropsData[i].varietyId,
-        "C",
-        cropsData[i].targetC,
-        date
-      );
-      // }
+    for (const crop of cropsData) {
+      for (const { grade, key } of grades) {
+        // Round to 3 decimals (grams) so floating-point noise never reaches the DB
+        const qty = Math.round((Number(crop[key]) || 0) * 1000) / 1000;
+
+        // Upsert: if this centre already has this variety/grade for the date, update it
+        // instead of inserting a duplicate row.
+        const existingId = await TargetDAO.findCenterTargetIdDao(
+          companyCenterId,
+          crop.varietyId,
+          grade,
+          date
+        );
+
+        if (existingId !== null) {
+          await TargetDAO.updateCenterTargeQtyDao(existingId, qty);
+        } else {
+          await TargetDAO.addNewCenterTargetDao(
+            companyCenterId,
+            crop.varietyId,
+            grade,
+            qty,
+            date
+          );
+        }
+      }
+    }
+
+    const shiftExists = await TargetDAO.checkCenterShiftExistsDao(companyCenterId, date);
+    if (!shiftExists) {
+      await TargetDAO.addCenterShiftDao(companyCenterId, date);
     }
 
     console.log("Successfully retrieved target crop verity");

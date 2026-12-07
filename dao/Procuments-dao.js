@@ -1688,6 +1688,12 @@ exports.getShortageDetails = () => {
       LEFT JOIN collection_officer.marketplaceitems mi ON mi.id = s.mpItemId
       LEFT JOIN plant_care.cropvariety cv ON cv.id = mi.varietyId
       WHERE DATE(s.createdAt) = CURDATE()
+        -- Skip fully assigned shortages (remaining qty is 0, nothing left to assign)
+        AND ROUND((s.shortageQty * 1.02) - IFNULL((
+          SELECT SUM(sa.qty)
+          FROM collection_officer.shortageassigned sa
+          WHERE sa.shortageassigned = s.id
+        ), 0), 3) > 0
       ORDER BY s.createdAt DESC
     `;
     plantcare.query(sql, (err, results) => {
@@ -2790,11 +2796,12 @@ exports.downloadOrdersDao = ({
         po.sheduleDate AS scheduleDate,
         o.fullName AS customerName,
         mu.buyerType AS customerType,
-        c.companyNameEnglish AS companyName,
+        mu.companyName AS companyName,
         o.delivaryMethod AS method,
         po.paymentMethod,
         po.creditPaid,
         po.moneyPaid,
+        po.isPaid,
         po.isConfirmed,
         po.isFinalized,
         po.fullTotal AS amount,
@@ -2814,8 +2821,6 @@ exports.downloadOrdersDao = ({
       FROM collection_officer.orders o
       LEFT JOIN collection_officer.processorders po ON o.id = po.orderId
       LEFT JOIN collection_officer.marketplaceusers mu ON o.userId = mu.id
-      LEFT JOIN collection_officer.distributedcompanycenter dcc ON o.assignCoMCenId = dcc.id
-      LEFT JOIN collection_officer.company c ON dcc.companyId = c.id
       WHERE 1=1
     `;
     const params = [];
@@ -2837,10 +2842,20 @@ exports.downloadOrdersDao = ({
       params.push(scheduledTo);
     }
 
+    const hasTodoPackage = `EXISTS (
+      SELECT 1
+      FROM collection_officer.orderpackage op3
+      WHERE op3.orderId = po.id AND op3.packingStatus = 'Todo'
+    )`;
+
     if (confirmation === "Confirmed") {
-      sql += " AND (po.isConfirmed = 1 OR po.isFinalized = 1)";
+      sql += ` AND (po.isConfirmed = 1 OR po.isFinalized = 1)
+        AND (COALESCE(o.isPackage, 0) <> 1 OR NOT ${hasTodoPackage})`;
     } else if (confirmation === "Not Confirmed") {
-      sql += " AND po.isConfirmed = 0 AND (po.isFinalized = 0 OR po.isFinalized IS NULL)";
+      sql += ` AND (
+        (COALESCE(po.isConfirmed, 0) = 0 AND COALESCE(po.isFinalized, 0) = 0)
+        OR (o.isPackage = 1 AND ${hasTodoPackage})
+      )`;
     }
 
     sql += " ORDER BY po.createdAt DESC";
@@ -2850,4 +2865,138 @@ exports.downloadOrdersDao = ({
       resolve(results);
     });
   });
+};
+
+/**
+ * Shifts for a date that are still open (isClosed = 0), plus a status so the UI can tell
+ * "no shifts assigned for this date" apart from "shifts existed but are all closed".
+ *   NO_SHIFTS   -> no collectioncentershift rows for the date
+ *   SHIFT_ENDED -> rows exist but every one has isClosed = 1
+ *   OPEN        -> at least one row still open (returned in data)
+ */
+exports.getEndCollectionShiftDao = async (date) => {
+  const db = collectionofficer.promise();
+
+  const [[stats]] = await db.query(
+    `
+      SELECT
+        COUNT(*) AS totalShifts,
+        COALESCE(SUM(isClosed = 1), 0) AS closedShifts
+      FROM collection_officer.collectioncentershift
+      WHERE assignDate = ?
+    `,
+    [date]
+  );
+
+  const [rows] = await db.query(
+    `
+      SELECT
+        ccs.id,
+        ccs.comCenId,
+        cc.regCode,
+        cc.centerName,
+        co.empId,
+        CONCAT_WS(' ', co.firstNameEnglish, co.lastNameEnglish) AS officerName,
+        ccs.isClosed,
+        ccs.isEnded,
+        ccs.assignDate,
+        ccs.reqAt
+      FROM collection_officer.collectioncentershift ccs
+      JOIN collection_officer.companycenter coc ON ccs.comCenId = coc.id
+      JOIN collection_officer.collectioncenter cc ON coc.centerId = cc.id
+      LEFT JOIN collection_officer.collectionofficer co ON ccs.reqOfficerId = co.id
+      WHERE ccs.assignDate = ? AND ccs.isClosed = 0
+      ORDER BY ccs.isEnded DESC, cc.regCode ASC
+    `,
+    [date]
+  );
+
+  const totalShifts = Number(stats.totalShifts);
+  let status = "OPEN";
+  if (totalShifts === 0) status = "NO_SHIFTS";
+  else if (rows.length === 0) status = "SHIFT_ENDED";
+
+  return {
+    status,
+    totalShifts,
+    closedShifts: Number(stats.closedShifts),
+    data: rows,
+  };
+};
+
+/**
+ * Closes the given shifts (isClosed = 1) in a single transaction.
+ * All-or-nothing: any failure or failed check rolls back every change.
+ * Rejects with { statusCode, message } for business-rule failures.
+ */
+exports.endCollectionShiftDao = async (date, ids) => {
+  const conn = await collectionofficer.promise().getConnection();
+  const fail = (statusCode, message) => {
+    const err = new Error(message);
+    err.statusCode = statusCode;
+    return err;
+  };
+
+  try {
+    await conn.beginTransaction();
+
+    // Lock every open shift for the date so nothing changes underneath us.
+    const [openRows] = await conn.query(
+      `
+        SELECT id, isEnded
+        FROM collection_officer.collectioncentershift
+        WHERE assignDate = ? AND isClosed = 0
+        FOR UPDATE
+      `,
+      [date]
+    );
+
+    const openIds = new Set(openRows.map((r) => r.id));
+    const requestedIds = new Set(ids);
+
+    if (openRows.length === 0) {
+      throw fail(409, "The collection shift for this date is already closed.");
+    }
+
+    // The list the user saw must match the open shifts exactly (no stale / foreign ids).
+    const sameSet =
+      openIds.size === requestedIds.size &&
+      [...requestedIds].every((id) => openIds.has(id));
+    if (!sameSet) {
+      throw fail(409, "The centre list has changed. Please refresh and try again.");
+    }
+
+    if (openRows.some((r) => Number(r.isEnded) !== 1)) {
+      throw fail(409, "All centres must request shift closure before the shift can be ended.");
+    }
+
+    const [result] = await conn.query(
+      `
+        UPDATE collection_officer.collectioncentershift
+        SET isClosed = 1
+        WHERE id IN (?) AND assignDate = ? AND isClosed = 0 AND isEnded = 1
+      `,
+      [ids, date]
+    );
+
+    if (result.affectedRows !== ids.length) {
+      throw fail(409, "Some shifts could not be closed. Please refresh and try again.");
+    }
+
+    // Calculate tomorrow's shortages; runs in the same transaction, so a failure rolls back the shift close too.
+    const [shortageResult] = await conn.query("CALL collection_officer.process_shortages()");
+    const shortagesInserted = shortageResult?.[0]?.[0]?.records_inserted ?? 0;
+
+    await conn.commit();
+    return { closedCount: result.affectedRows, shortagesInserted };
+  } catch (err) {
+    try {
+      await conn.rollback();
+    } catch (rbErr) {
+      console.error("Rollback failed while ending collection shift:", rbErr);
+    }
+    throw err;
+  } finally {
+    conn.release();
+  }
 };

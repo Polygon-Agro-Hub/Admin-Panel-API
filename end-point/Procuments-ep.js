@@ -1676,14 +1676,33 @@ function buildPayment(r) {
 
   const credit = Number(r.creditPaid || 0);
   const money = Number(r.moneyPaid || 0);
+  const total = Number(r.amount || 0);
+  const paidEntirelyByCredit =
+    credit > 0 && money === 0 && total > 0 && credit >= total;
+  if (paidEntirelyByCredit) {
+    method = "Credit Balance";
+  }
+
+  const isPaid = Buffer.isBuffer(r.isPaid)
+    ? r.isPaid[0] === 1
+    : Number(r.isPaid) === 1;
+  if (method === "Card" && !isPaid) {
+    return { method, breakdown: "------" };
+  }
 
   const parts = [];
-  if (money > 0) {
-    parts.push(`${method === "Card" ? "Card" : "Cash"}: ${money.toFixed(2)}`);
+  if (method === "Credit Balance") {
+    parts.push(`Credit Balance: ${credit.toFixed(2)}`);
+  } else {
+    if (money > 0) {
+      parts.push(`${method === "Card" ? "Card" : "Cash"}: ${money.toFixed(2)}`);
+    } else if (method === "Cash" && credit > 0) {
+      parts.push("Cash: --");
+    }
+    if (credit > 0) parts.push(`Credit Balance: ${credit.toFixed(2)}`);
   }
-  if (credit > 0) parts.push(`Credit: ${credit.toFixed(2)}`);
   const breakdown =
-    parts.length > 0 ? parts.join(" | ") : method === "Card" ? "Card" : "—";
+    parts.length > 0 ? parts.join(" | ") : method === "Card" ? "Card" : "------";
 
   return { method, breakdown };
 }
@@ -1726,8 +1745,11 @@ exports.downloadOrders = async (req, res) => {
 
     rows.forEach((r, i) => {
       const pay = buildPayment(r);
-      const isConfirmed =
+      const hasConfirmedFlag =
         Number(r.isConfirmed) === 1 || Number(r.isFinalized) === 1;
+      const isConfirmed =
+        hasConfirmedFlag &&
+        (Number(r.isPackage) !== 1 || r.packingStatus !== "Todo");
 
       const companyDisplay =
         r.customerType === "Retail" || !r.companyName
@@ -1774,7 +1796,7 @@ exports.downloadOrders = async (req, res) => {
     const toYMD = (d) =>
       new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Colombo" });
 
-    const fileName = `All Orders ordered between ${toYMD(filters.orderedFrom)} - ${toYMD(filters.orderedTo)}.xlsx`;
+    const fileName = `All Orders ${filters.confirmation} ordered between ${toYMD(filters.orderedFrom)} - ${toYMD(filters.orderedTo)}.xlsx`;
 
     res.setHeader(
       "Content-Disposition",
@@ -1788,5 +1810,51 @@ exports.downloadOrders = async (req, res) => {
     }
     console.error("Error generating orders excel:", err);
     res.status(500).send("An error occurred while generating the file.");
+  }
+};
+
+exports.getEndCollectionShift = async (req, res) => {
+  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+  console.log(fullUrl);
+  try {
+    const { date } =
+      await ProcumentsValidateSchema.getEndCollectionShiftSchema.validateAsync(
+        req.query,
+      );
+
+    const result = await procumentDao.getEndCollectionShiftDao(date);
+    res.status(200).json(result);
+  } catch (err) {
+    if (err.isJoi) {
+      return res.status(400).json({ error: err.details[0].message });
+    }
+    console.error("Error fetching end collection shifts:", err);
+    res.status(500).json({ error: "An error occurred while fetching collection shifts." });
+  }
+};
+
+
+exports.endCollectionShift = async (req, res) => {
+  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+  console.log(fullUrl);
+  try {
+    const { date, ids } =
+      await ProcumentsValidateSchema.endCollectionShiftSchema.validateAsync(req.body);
+
+    const result = await procumentDao.endCollectionShiftDao(date, ids);
+    res.status(200).json({
+      status: true,
+      message: "Collection shift ended successfully.",
+      ...result,
+    });
+  } catch (err) {
+    if (err.isJoi) {
+      return res.status(400).json({ status: false, error: err.details[0].message });
+    }
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ status: false, error: err.message });
+    }
+    console.error("Error ending collection shift:", err);
+    res.status(500).json({ status: false, error: "An error occurred while ending the collection shift." });
   }
 };

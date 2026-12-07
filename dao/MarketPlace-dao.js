@@ -266,10 +266,10 @@ exports.deleteMarketplaceItem = async (id) => {
   });
 };
 
-exports.createCoupenDAO = async (coupen) => {
+exports.createCoupenDAO = async (coupen, modifyBy) => {
   return new Promise((resolve, reject) => {
     const sql =
-      "INSERT INTO coupon (code, type, percentage, status, checkLimit, priceLimit, fixDiscount, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+      "INSERT INTO coupon (code, type, percentage, status, checkLimit, priceLimit, fixDiscount, startDate, endDate, modifyBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     const values = [
       coupen.code,
       coupen.type,
@@ -280,6 +280,7 @@ exports.createCoupenDAO = async (coupen) => {
       coupen.fixDiscount,
       coupen.startDate,
       coupen.endDate,
+      modifyBy,
     ];
 
     collectionofficer.query(sql, values, (err, results) => {
@@ -292,62 +293,137 @@ exports.createCoupenDAO = async (coupen) => {
   });
 };
 
-exports.getAllCoupenDAO = (limit, offset, status, types, searchText) => {
+exports.checkVoucherInitialCodeExistsDAO = (initialCode) => {
   return new Promise((resolve, reject) => {
-    let countParms = [];
-    let dataParms = [];
-    let countSql = " SELECT COUNT(*) AS total FROM coupon WHERE 1=1  ";
-    let dataSql = `
-      SELECT *
+    const sql = `
+      SELECT id
       FROM coupon
-      WHERE 1=1
+      WHERE category = 'Vouchers' AND code REGEXP ?
+      LIMIT 1
+    `;
+    collectionofficer.query(sql, [`^${initialCode}[0-9]{5}$`], (err, results) => {
+      if (err) return reject(err);
+      resolve(results.length > 0);
+    });
+  });
+};
+
+exports.getExistingCouponCodesDAO = (codes) => {
+  return new Promise((resolve, reject) => {
+    if (!codes.length) return resolve([]);
+    const sql = `SELECT code FROM coupon WHERE code IN (?)`;
+    collectionofficer.query(sql, [codes], (err, results) => {
+      if (err) return reject(err);
+      resolve(results.map((r) => r.code));
+    });
+  });
+};
+
+exports.createVoucherDAO = (voucher, codes, modifyBy) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+      INSERT INTO coupon
+        (code, category, type, percentage, status, checkLimit, priceLimit, fixDiscount, allowCount, applicatedTo, startDate, endDate, modifyBy)
+      VALUES ?
+    `;
+    const rows = codes.map((code) => [
+      code,
+      "Vouchers",
+      "Fixed Amount",
+      null,
+      voucher.status,
+      voucher.checkLimit,
+      voucher.checkLimit ? voucher.priceLimit ?? null : null,
+      voucher.fixDiscount,
+      voucher.allowCount,
+      voucher.applicatedTo,
+      voucher.startDate,
+      voucher.endDate,
+      modifyBy,
+    ]);
+
+    collectionofficer.query(sql, [rows], (err, results) => {
+      if (err) return reject(err);
+      resolve(results);
+    });
+  });
+};
+
+exports.getAllCoupenDAO = (
+  limit,
+  offset,
+  category,
+  status,
+  types,
+  searchText,
+) => {
+  return new Promise((resolve, reject) => {
+    let countParms = [category];
+    let dataParms = [category];
+
+    let countSql = `
+      SELECT COUNT(*) AS total
+      FROM coupon c
+      WHERE c.category = ?
+    `;
+
+    let dataSql = `
+      SELECT
+        c.*,
+        c.modifyAt AS modifiedAt,
+        au.userName AS modifiedBy
+      FROM coupon c
+      LEFT JOIN agro_world_admin.adminusers au ON c.modifyBy = au.id
+      WHERE c.category = ?
     `;
 
     if (status) {
-      countSql += " AND status = ? ";
-      dataSql += ` AND status = ? `;
+      countSql += " AND c.status = ? ";
+      dataSql += " AND c.status = ? ";
       countParms.push(status);
       dataParms.push(status);
     }
 
     if (searchText) {
-      countSql += " AND code LIKE ? ";
-      dataSql += " AND code LIKE ? ";
+      countSql += " AND c.code LIKE ? ";
+      dataSql += " AND c.code LIKE ? ";
       const searchPattern = `%${searchText}%`;
       countParms.push(searchPattern);
       dataParms.push(searchPattern);
     }
 
-    if (types) {
-      countSql += " AND type = ? ";
-      dataSql += ` AND type = ? `;
+    // Type filter only applies to promos
+    if (types && category === "Promos") {
+      countSql += " AND c.type = ? ";
+      dataSql += " AND c.type = ? ";
       countParms.push(types);
       dataParms.push(types);
     }
 
-    dataSql += ` ORDER BY createdAt DESC, id DESC LIMIT ? OFFSET ? `;
+    dataSql += `
+      ORDER BY c.createdAt DESC, c.id DESC
+      LIMIT ? OFFSET ?
+    `;
     dataParms.push(limit);
     dataParms.push(offset);
 
     collectionofficer.query(countSql, countParms, (countErr, countResults) => {
       if (countErr) {
         console.log(countErr);
-
-        reject(countErr);
-      } else {
-        collectionofficer.query(dataSql, dataParms, (dataErr, dataResults) => {
-          if (dataErr) {
-            console.log(dataErr);
-
-            reject(dataErr);
-          } else {
-            resolve({
-              total: countResults[0].total,
-              items: dataResults,
-            });
-          }
-        });
+        return reject(countErr);
       }
+
+      collectionofficer.query(dataSql, dataParms, (dataErr, dataResults) => {
+        if (dataErr) {
+          console.log(dataErr);
+          return reject(dataErr);
+        }
+
+        resolve({
+          total: countResults[0].total,
+          items: dataResults,
+        });
+      });
     });
   });
 };
@@ -2691,20 +2767,22 @@ exports.getCoupenDAO = async (coupenId) => {
   });
 };
 
-exports.updateCoupenDAO = async (coupen) => {
+exports.updateCoupenDAO = async (coupen, modifyBy) => {
   return new Promise((resolve, reject) => {
     const sql = `
-      UPDATE coupon 
-      SET 
-        code = ?, 
-        type = ?, 
-        percentage = ?, 
-        status = ?, 
-        checkLimit = ?, 
-        priceLimit = ?, 
-        fixDiscount = ?, 
-        startDate = ?, 
-        endDate = ?
+      UPDATE coupon
+      SET
+        code = ?,
+        type = ?,
+        percentage = ?,
+        status = ?,
+        checkLimit = ?,
+        priceLimit = ?,
+        fixDiscount = ?,
+        startDate = ?,
+        endDate = ?,
+        modifyBy = ?,
+        modifyAt = NOW()
       WHERE id = ?
     `;
 
@@ -2718,6 +2796,7 @@ exports.updateCoupenDAO = async (coupen) => {
       coupen.fixDiscount,
       coupen.startDate,
       coupen.endDate,
+      modifyBy,
       coupen.id,
     ];
 
@@ -3877,6 +3956,24 @@ exports.updatePrices = (changes, modifyBy) => {
 
         run(0);
       });
+    });
+  });
+};
+
+exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+      UPDATE coupon
+      SET status = ?, modifyBy = ?, modifyAt = NOW()
+      WHERE id = ? AND status != 'Finished'
+    `;
+
+    collectionofficer.query(sql, [status, modifyBy, id], (err, results) => {
+      if (err) {
+        console.log(err);
+        return reject(err);
+      }
+      resolve(results.affectedRows > 0);
     });
   });
 };

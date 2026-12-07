@@ -24,3 +24,19 @@ exports.downloadOrdersSchema = Joi.object({
   scheduledTo: Joi.string().isoDate().allow("", null),
   confirmation: Joi.string().valid("Confirmed", "Not Confirmed").required(),
 });
+
+exports.getEndCollectionShiftSchema = Joi.object({
+  date: Joi.string()
+    .pattern(/^\d{4}-\d{2}-\d{2}$/)
+    .required()
+    .messages({ "string.pattern.base": "date must be in YYYY-MM-DD format" }),
+});
+
+
+exports.endCollectionShiftSchema = Joi.object({
+  date: Joi.string()
+    .pattern(/^\d{4}-\d{2}-\d{2}$/)
+    .required()
+    .messages({ "string.pattern.base": "date must be in YYYY-MM-DD format" }),
+  ids: Joi.array().items(Joi.number().integer().positive()).min(1).unique().required(),
+});
