@@ -2023,6 +2023,7 @@ exports.getAllRetailCustomersDao = (limit, offset, searchText, ratingFilter) => 
         MP.created_at,
         MP.rateofCus,
         MP.nearesCity,
+        MP.creditLimit,
         (
           SELECT COUNT(*)
           FROM orders O
