@@ -726,8 +726,11 @@ exports.getMarketplacePackageById = async (req, res) => {
       packageType: firstRow.packageType,
       startDate: firstRow.startDate,
       endDate: firstRow.endDate,
+      // Package Price is stored in the packageFee column
+      packagePrice:
+        firstRow.packageFee != null ? parseFloat(firstRow.packageFee) : null,
       productPrice,
-      packageFee: packingFee,
+      packageFee: packingFee, // Packaging Fee (packingFee column)
       serviceFee,
       approximatedPrice: parseFloat(total.toFixed(2)),
       imageUrl:
