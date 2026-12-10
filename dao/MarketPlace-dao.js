@@ -1016,6 +1016,7 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
         mp.productPrice,
         mp.packingFee,
         mp.serviceFee,
+        mp.packageFee,
         mp.created_at,
         pd.id AS detailId,
         pd.packageId,
@@ -1046,6 +1047,7 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
         image: results[0].image,
         description: results[0].description,
         status: results[0].status,
+        packageFee: results[0].packageFee,
         productPrice: results[0].productPrice,
         packingFee: results[0].packingFee,
         serviceFee: results[0].serviceFee,
@@ -2645,7 +2647,7 @@ exports.getFamilyPackItemsDAO = (orderId) => {
         mp.packingFee,
         mp.serviceFee,
         op.reviewValue,
-        (mp.packageFee) AS amount
+        mp.packageFee AS amount
       FROM orderpackage op
       JOIN marketplacepackages mp ON op.packageId = mp.id
       WHERE op.orderId = ?
