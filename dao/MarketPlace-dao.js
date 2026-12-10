@@ -511,7 +511,7 @@ exports.getAllProductCropCatogoryDAO = () => {
 exports.creatPackageDAO = async (data, profileImageUrl) => {
   return new Promise((resolve, reject) => {
     const sql =
-      "INSERT INTO marketplacepackages (displayName, status, productPrice, packingFee, serviceFee, image, description, packageType, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+      "INSERT INTO marketplacepackages (displayName, status, packageFee, productPrice, packingFee, serviceFee, image, description, packageType, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     // Convert ISO datetime strings to MySQL-compatible 'YYYY-MM-DD' format
     const formatDate = (value) => {
@@ -533,9 +533,10 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
     const values = [
       data.displayName,
       'Disabled', // status always defaults to Disabled on creation
-      data.productPrice,
-      data.packageFee,
-      data.serviceFee,
+      data.packagePrice ?? null, // Package Price  -> packageFee
+      data.productPrice,         // Price of Products -> productPrice
+      data.packageFee,           // Packaging Fee  -> packingFee
+      data.serviceFee,           // Service Fee    -> serviceFee
       profileImageUrl,
       data.description,
       data.packageType,
@@ -968,7 +969,7 @@ exports.getMarketplacePackageByIdDAO = async (id) => {
       SELECT 
         mpp.id, mpp.displayName, mpp.image, mpp.status, mpp.description, 
         mpp.packageType, mpp.startDate, mpp.endDate,
-        mpp.productPrice, mpp.packingFee, mpp.serviceFee
+        mpp.packageFee, mpp.productPrice, mpp.packingFee, mpp.serviceFee
       FROM collection_officer.marketplacepackages mpp
       WHERE mpp.id = ?;
     `;
@@ -2023,6 +2024,7 @@ exports.getAllRetailCustomersDao = (limit, offset, searchText, ratingFilter) => 
         MP.created_at,
         MP.rateofCus,
         MP.nearesCity,
+        MP.creditLimit,
         (
           SELECT COUNT(*)
           FROM orders O
