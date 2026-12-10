@@ -812,7 +812,7 @@ exports.getMarketplacePackagesByDateDAO = (date, packageType) => {
         MP.id,
         MP.displayName,
         MP.packageType,
-        (MP.productPrice + MP.packingFee + MP.serviceFee) AS total,
+        (MP.packageFee) AS total,
         MP.status,
         (
           SELECT DP.createdAt
