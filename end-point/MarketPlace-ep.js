@@ -776,6 +776,7 @@ exports.getMarketplacePackageWithDetailsById = async (req, res) => {
     const baseTotal =
       packageData.productPrice +
       packageData.packingFee +
+      packageData.packageFee +
       packageData.serviceFee;
 
     const productsTotal = packageData.packageDetails.reduce((sum, item) => {
@@ -795,6 +796,7 @@ exports.getMarketplacePackageWithDetailsById = async (req, res) => {
         basePrice: packageData.productPrice,
         packingFee: packageData.packingFee,
         serviceFee: packageData.serviceFee,
+        packageFee: packageData.packageFee,
         productsTotal,
         definePackageTotal: definePackageData.totalPrice,
         grandTotal,
