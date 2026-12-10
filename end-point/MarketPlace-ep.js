@@ -773,11 +773,7 @@ exports.getMarketplacePackageWithDetailsById = async (req, res) => {
     const definePackageData =
       await MarketPlaceDao.getDefinePackageItemsByPackageIdDAO(id);
 
-    const baseTotal =
-      packageData.productPrice +
-      packageData.packingFee +
-      packageData.packageFee +
-      packageData.serviceFee;
+    const baseTotal = packageData.packageFee;
 
     const productsTotal = packageData.packageDetails.reduce((sum, item) => {
       return sum + (item.productType?.price || 0) * item.qty;
@@ -2225,10 +2221,7 @@ exports.getMarketplacePackageBeforeDate = async (req, res) => {
     const definePackageData =
       await MarketPlaceDao.getDefinePackageItemsBeforeDateDAO(id, date);
 
-    const baseTotal =
-      packageData.productPrice +
-      packageData.packingFee +
-      packageData.serviceFee;
+    const baseTotal = packageData.packageFee;
 
     const productsTotal = packageData.packageDetails.reduce((sum, item) => {
       return sum + (item.productType?.price || 0) * item.qty;
