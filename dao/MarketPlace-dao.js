@@ -1017,6 +1017,7 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
         mp.packingFee,
         mp.serviceFee,
         mp.packageFee,
+        mp.profit,
         mp.created_at,
         pd.id AS detailId,
         pd.packageId,
@@ -1051,6 +1052,7 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
         productPrice: results[0].productPrice,
         packingFee: results[0].packingFee,
         serviceFee: results[0].serviceFee,
+        profit: results[0].profit, // stored profit column
         createdAt: results[0].created_at,
         packageDetails: [],
       };
