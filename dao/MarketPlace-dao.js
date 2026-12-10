@@ -711,7 +711,10 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
       SELECT
         MP.id,
         MP.displayName,
-        (MP.productPrice + MP.packingFee + MP.serviceFee) AS total,
+        MP.productPrice,
+        MP.packingFee,
+        MP.serviceFee,
+        MP.packageFee AS total,
         MP.status,
         MP.packageType,
         MP.startDate,
