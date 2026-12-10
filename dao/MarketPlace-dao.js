@@ -728,7 +728,7 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
       SELECT
         MP.id,
         MP.displayName,
-        (MP.productPrice + MP.packingFee + MP.serviceFee) AS total,
+        (MP.packageFee) AS total,
         MP.status,
         MP.packageType,
         MP.startDate,
@@ -826,7 +826,7 @@ exports.getMarketplacePackagesByDateDAO = (date, packageType) => {
         MP.id,
         MP.displayName,
         MP.packageType,
-        (MP.productPrice + MP.packingFee + MP.serviceFee) AS total,
+        (MP.packageFee) AS total,
         MP.status,
         (
           SELECT DP.createdAt
@@ -2136,7 +2136,7 @@ exports.getOrderDetailsById = (orderId) => {
       SELECT
         mp.id,
         mp.displayName,
-        mp.productPrice,
+        mp.packageFee AS productPrice,
         pd.id AS packageItemId,
         pd.productTypeId,
         pt.shortCode,
@@ -2645,7 +2645,7 @@ exports.getFamilyPackItemsDAO = (orderId) => {
         mp.packingFee,
         mp.serviceFee,
         op.reviewValue,
-        (mp.productPrice + mp.packingFee + mp.serviceFee) AS amount
+        (mp.packageFee) AS amount
       FROM orderpackage op
       JOIN marketplacepackages mp ON op.packageId = mp.id
       WHERE op.orderId = ?
@@ -3631,7 +3631,7 @@ exports.getPosPackageDetailsDAO = (orderId) => {
       SELECT                                           
         mp.id AS packageId,
         mp.displayName AS packageName,               
-        mp.productPrice AS packagePrice,             
+        mp.packageFee AS packagePrice,             
         op.qty AS packageCount,                      
         JSON_ARRAYAGG(
           JSON_OBJECT(

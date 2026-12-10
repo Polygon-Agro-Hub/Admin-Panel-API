@@ -260,7 +260,7 @@ exports.getAllOrdersWithProcessInfo = (
     // Get only the latest orderpackage for each processorder
     const dataSql = `
       SELECT DISTINCT
-        (SELECT SUM(mp.productPrice * op2.qty)
+        (SELECT SUM(mp.packageFee * op2.qty)
          FROM orderpackage op2
          JOIN marketplacepackages mp ON op2.packageId = mp.id
          WHERE op2.orderId = po.id) AS total,
@@ -382,7 +382,7 @@ SELECT
     op.id AS orderpkgId,
     op.qty AS packageQty,
     mpp.displayName,
-    CAST(mpp.productPrice AS DECIMAL(10,2)) AS productPrice,
+    CAST(mpp.packageFee AS DECIMAL(10,2)) AS productPrice,
     df.id AS definePkgId,
     CAST(df.price AS DECIMAL(10,2)) AS definePkgPrice,
     JSON_ARRAYAGG(
@@ -423,7 +423,7 @@ JOIN
 WHERE 
     po.id = ?
 GROUP BY 
-    po.invNo, po.id, o.id, op.id, mpp.id, mpp.displayName, mpp.productPrice, df.id
+    po.invNo, po.id, o.id, op.id, mpp.id, mpp.displayName, mpp.packageFee, df.id
 `;
 
     try {
@@ -721,7 +721,7 @@ exports.getOrderPackagesByOrderId = (orderId) => {
           po.invNo,
           op.packageId,
           mp.displayName,
-          mp.productPrice,
+          mp.packageFee AS productPrice,
           opi.id as itemId,
           opi.productType,
           opi.productId,
@@ -846,7 +846,7 @@ exports.getAllOrdersWithProcessInfoDispatched = (page, limit, dateFilter, search
     let dataSql = `
         SELECT
           po.id AS processOrderId,
-          (SELECT SUM(mp.productPrice * op2.qty)
+          (SELECT SUM(mp.packageFee * op2.qty)
            FROM orderpackage op2
            JOIN marketplacepackages mp ON op2.packageId = mp.id
            WHERE op2.orderId = po.id) AS total,
