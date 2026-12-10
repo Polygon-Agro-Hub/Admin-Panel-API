@@ -715,7 +715,7 @@ exports.getMarketplacePackageById = async (req, res) => {
     const packingFee = parseFloat(firstRow.packingFee) || 0;
     const serviceFee = parseFloat(firstRow.serviceFee) || 0;
 
-    const total = productPrice + packingFee + serviceFee;
+    const total = parseFloat(firstRow.packageFee) || 0;
     const packageItems = await MarketPlaceDao.getPackageEachItemsDao(id);
 
     const packageData = {
