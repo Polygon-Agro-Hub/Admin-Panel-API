@@ -2020,7 +2020,7 @@ exports.checkPackageDisplayNameExistsDao = async (displayName, id) => {
 //   });
 // };
 
-exports.getAllRetailCustomersDao = (limit, offset, searchText, ratingFilter) => {
+exports.getAllRetailCustomersDao = (limit, offset, searchText, ratingFilter, city) => {
   return new Promise((resolve, reject) => {
     let countParms = [];
     let dataParms = [];
@@ -2095,6 +2095,13 @@ exports.getAllRetailCustomersDao = (limit, offset, searchText, ratingFilter) => 
       dataSql += ` AND MP.rateofCus = ? `;
       countParms.push(ratingFilter);
       dataParms.push(ratingFilter);
+    }
+
+     if (city) {
+      countSql += ` AND MP.nearesCity LIKE ? `;
+      dataSql += ` AND MP.nearesCity LIKE ? `;
+      countParms.push(`%${city}%`);
+      dataParms.push(`%${city}%`);
     }
 
     // ── Ordering + pagination ───────────────────────────────
@@ -2367,7 +2374,7 @@ exports.createDefinePackageItemsDao = (definePackageId, products) => {
 };
 
 
-exports.getAllWholesaleCustomersDao = (limit, offset, searchText, ratingFilter) => {
+exports.getAllWholesaleCustomersDao = (limit, offset, searchText, ratingFilter, city) => {
   return new Promise((resolve, reject) => {
     let countParms = [];
     let dataParms = [];
@@ -2415,6 +2422,13 @@ exports.getAllWholesaleCustomersDao = (limit, offset, searchText, ratingFilter) 
       dataSql += ` AND MP.rateofCus = ? `;
       countParms.push(ratingFilter);
       dataParms.push(ratingFilter);
+    }
+
+    if (city) {
+      countSql += ` AND MP.nearesCity LIKE ? `;
+      dataSql += ` AND MP.nearesCity LIKE ? `;
+      countParms.push(`%${city}%`);
+      dataParms.push(`%${city}%`);
     }
 
     // ── Search filter ──────────────────────────────────────────────────────────

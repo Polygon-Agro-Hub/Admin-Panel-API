@@ -116,6 +116,7 @@ exports.getmarketplaceCustomerParamSchema = Joi.object({
     .valid("VVIP", "VIP", "COR", "NOR", "VVP")
     .allow("")
     .optional(),
+  city: Joi.string().allow("").optional(),
 });
 
 exports.updateCustomerRatingSchema = Joi.object({
