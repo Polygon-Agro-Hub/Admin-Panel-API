@@ -511,7 +511,7 @@ exports.getAllProductCropCatogoryDAO = () => {
 exports.creatPackageDAO = async (data, profileImageUrl) => {
   return new Promise((resolve, reject) => {
     const sql =
-      "INSERT INTO marketplacepackages (displayName, status, packageFee, productPrice, packingFee, serviceFee, image, description, packageType, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+      "INSERT INTO marketplacepackages (displayName, status, packageFee, productPrice, packingFee, serviceFee, profit, image, description, packageType, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     // Convert ISO datetime strings to MySQL-compatible 'YYYY-MM-DD' format
     const formatDate = (value) => {
@@ -530,6 +530,22 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
       return `${yyyy}-${mm}-${dd}`;
     };
 
+    // profit = packageFee - (productPrice + packingFee + serviceFee)
+    // (DB packageFee <- data.packagePrice, DB packingFee <- data.packageFee)
+    const toNum = (v) => {
+      const n = parseFloat(v);
+      return isNaN(n) ? 0 : n;
+    };
+    const profit =
+      data.packagePrice == null
+        ? null
+        : Number(
+            (
+              toNum(data.packagePrice) -
+              (toNum(data.productPrice) + toNum(data.packageFee) + toNum(data.serviceFee))
+            ).toFixed(2)
+          );
+
     const values = [
       data.displayName,
       'Disabled', // status always defaults to Disabled on creation
@@ -537,6 +553,7 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
       data.productPrice,         // Price of Products -> productPrice
       data.packageFee,           // Packaging Fee  -> packingFee
       data.serviceFee,           // Service Fee    -> serviceFee
+      profit,                    // Profit         -> profit
       profileImageUrl,
       data.description,
       data.packageType,
