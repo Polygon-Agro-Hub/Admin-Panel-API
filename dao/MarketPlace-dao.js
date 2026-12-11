@@ -511,7 +511,7 @@ exports.getAllProductCropCatogoryDAO = () => {
 exports.creatPackageDAO = async (data, profileImageUrl) => {
   return new Promise((resolve, reject) => {
     const sql =
-      "INSERT INTO marketplacepackages (displayName, status, packageFee, productPrice, packingFee, serviceFee, image, description, packageType, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+      "INSERT INTO marketplacepackages (displayName, status, packageFee, productPrice, packingFee, serviceFee, profit, image, description, packageType, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     // Convert ISO datetime strings to MySQL-compatible 'YYYY-MM-DD' format
     const formatDate = (value) => {
@@ -530,6 +530,22 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
       return `${yyyy}-${mm}-${dd}`;
     };
 
+    // profit = packageFee - (productPrice + packingFee + serviceFee)
+    // (DB packageFee <- data.packagePrice, DB packingFee <- data.packageFee)
+    const toNum = (v) => {
+      const n = parseFloat(v);
+      return isNaN(n) ? 0 : n;
+    };
+    const profit =
+      data.packagePrice == null
+        ? null
+        : Number(
+            (
+              toNum(data.packagePrice) -
+              (toNum(data.productPrice) + toNum(data.packageFee) + toNum(data.serviceFee))
+            ).toFixed(2)
+          );
+
     const values = [
       data.displayName,
       'Disabled', // status always defaults to Disabled on creation
@@ -537,6 +553,7 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
       data.productPrice,         // Price of Products -> productPrice
       data.packageFee,           // Packaging Fee  -> packingFee
       data.serviceFee,           // Service Fee    -> serviceFee
+      profit,                    // Profit         -> profit
       profileImageUrl,
       data.description,
       data.packageType,
@@ -711,7 +728,7 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
       SELECT
         MP.id,
         MP.displayName,
-        (MP.productPrice + MP.packingFee + MP.serviceFee) AS total,
+        (MP.packageFee) AS total,
         MP.status,
         MP.packageType,
         MP.startDate,
@@ -809,7 +826,7 @@ exports.getMarketplacePackagesByDateDAO = (date, packageType) => {
         MP.id,
         MP.displayName,
         MP.packageType,
-        (MP.productPrice + MP.packingFee + MP.serviceFee) AS total,
+        (MP.packageFee) AS total,
         MP.status,
         (
           SELECT DP.createdAt
@@ -999,6 +1016,8 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
         mp.productPrice,
         mp.packingFee,
         mp.serviceFee,
+        mp.packageFee,
+        mp.profit,
         mp.created_at,
         pd.id AS detailId,
         pd.packageId,
@@ -1029,9 +1048,11 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
         image: results[0].image,
         description: results[0].description,
         status: results[0].status,
+        packageFee: results[0].packageFee,
         productPrice: results[0].productPrice,
         packingFee: results[0].packingFee,
         serviceFee: results[0].serviceFee,
+        profit: results[0].profit, // stored profit column
         createdAt: results[0].created_at,
         packageDetails: [],
       };
@@ -1999,7 +2020,7 @@ exports.checkPackageDisplayNameExistsDao = async (displayName, id) => {
 //   });
 // };
 
-exports.getAllRetailCustomersDao = (limit, offset, searchText, ratingFilter) => {
+exports.getAllRetailCustomersDao = (limit, offset, searchText, ratingFilter, city) => {
   return new Promise((resolve, reject) => {
     let countParms = [];
     let dataParms = [];
@@ -2076,6 +2097,13 @@ exports.getAllRetailCustomersDao = (limit, offset, searchText, ratingFilter) => 
       dataParms.push(ratingFilter);
     }
 
+     if (city) {
+      countSql += ` AND MP.nearesCity LIKE ? `;
+      dataSql += ` AND MP.nearesCity LIKE ? `;
+      countParms.push(`%${city}%`);
+      dataParms.push(`%${city}%`);
+    }
+
     // ── Ordering + pagination ───────────────────────────────
     dataSql += ` ORDER BY MP.created_at DESC LIMIT ? OFFSET ? `;
     dataParms.push(limit, offset);
@@ -2119,7 +2147,7 @@ exports.getOrderDetailsById = (orderId) => {
       SELECT
         mp.id,
         mp.displayName,
-        mp.productPrice,
+        mp.packageFee AS productPrice,
         pd.id AS packageItemId,
         pd.productTypeId,
         pt.shortCode,
@@ -2346,7 +2374,7 @@ exports.createDefinePackageItemsDao = (definePackageId, products) => {
 };
 
 
-exports.getAllWholesaleCustomersDao = (limit, offset, searchText, ratingFilter) => {
+exports.getAllWholesaleCustomersDao = (limit, offset, searchText, ratingFilter, city) => {
   return new Promise((resolve, reject) => {
     let countParms = [];
     let dataParms = [];
@@ -2394,6 +2422,13 @@ exports.getAllWholesaleCustomersDao = (limit, offset, searchText, ratingFilter) 
       dataSql += ` AND MP.rateofCus = ? `;
       countParms.push(ratingFilter);
       dataParms.push(ratingFilter);
+    }
+
+    if (city) {
+      countSql += ` AND MP.nearesCity LIKE ? `;
+      dataSql += ` AND MP.nearesCity LIKE ? `;
+      countParms.push(`%${city}%`);
+      dataParms.push(`%${city}%`);
     }
 
     // ── Search filter ──────────────────────────────────────────────────────────
@@ -2628,7 +2663,7 @@ exports.getFamilyPackItemsDAO = (orderId) => {
         mp.packingFee,
         mp.serviceFee,
         op.reviewValue,
-        (mp.productPrice + mp.packingFee + mp.serviceFee) AS amount
+        mp.packageFee AS amount
       FROM orderpackage op
       JOIN marketplacepackages mp ON op.packageId = mp.id
       WHERE op.orderId = ?
@@ -3599,7 +3634,7 @@ exports.getPosPackageDetailsDAO = (orderId) => {
       SELECT                                           
         mp.id AS packageId,
         mp.displayName AS packageName,               
-        mp.productPrice AS packagePrice,             
+        mp.packageFee AS packagePrice,             
         op.qty AS packageCount,                      
         JSON_ARRAYAGG(
           JSON_OBJECT(
