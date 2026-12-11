@@ -2147,7 +2147,7 @@ exports.getOrderDetailsById = (orderId) => {
       SELECT
         mp.id,
         mp.displayName,
-        mp.packageFee AS productPrice,
+        mp.productPrice,
         pd.id AS packageItemId,
         pd.productTypeId,
         pt.shortCode,
