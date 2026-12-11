@@ -1218,7 +1218,7 @@ const getSalesDashboard = async () => {
         JOIN orders o ON o.id = p.orderId
         WHERE o.orderApp = 'Dash'
       ) sales ON sales.packageId = mp.id
-      WHERE mp.displayName IS NOT NULL
+      WHERE mp.displayName IS NOT NULL AND mp.isValid = 1
       GROUP BY mp.id, mp.displayName
       ORDER BY mp.displayName ASC
     `),
