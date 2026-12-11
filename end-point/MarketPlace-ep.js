@@ -1640,7 +1640,7 @@ exports.checkPackageDisplayNameExists = async (req, res) => {
 
 exports.getAllRetailCustomers = async (req, res) => {
   try {
-    const { page, limit, searchText, ratingFilter } =
+    const { page, limit, searchText, ratingFilter, city } =
       await MarketPriceValidate.getmarketplaceCustomerParamSchema.validateAsync(
         req.query,
       );
@@ -1650,7 +1650,8 @@ exports.getAllRetailCustomers = async (req, res) => {
       limit,
       offset,
       searchText,
-      ratingFilter,   // ← new param
+      ratingFilter,
+      city
     );
 
     return res.status(200).json({ total, items });
@@ -1882,7 +1883,7 @@ exports.createDefinePackageWithItems = async (req, res) => {
 
 exports.getAllWholesaleCustomers = async (req, res) => {
   try {
-    const { page, limit, searchText, ratingFilter } =
+    const { page, limit, searchText, ratingFilter, city } =
       await MarketPriceValidate.getmarketplaceCustomerParamSchema.validateAsync(
         req.query,
       );
@@ -1893,6 +1894,7 @@ exports.getAllWholesaleCustomers = async (req, res) => {
       offset,
       searchText,
       ratingFilter,
+      city
     );
 
     return res.status(200).json({ total, items });
