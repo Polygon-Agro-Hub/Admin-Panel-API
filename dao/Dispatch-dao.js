@@ -167,7 +167,7 @@ exports.getPreMadePackages = (page, limit, packageStatus, date, search) => {
           op.id AS orderPackageId,
           po.invNo,
           mpi.displayName,
-          mpi.productPrice,
+          mpi.packageFee AS productPrice,
           po.sheduleDate,
           pc.totalItems AS totcount,
           pc.packedItems AS packCount,
@@ -1468,7 +1468,7 @@ exports.getMarketPlacePremadePackagesDao = (page, limit, packageStatus, date, se
 package_price AS (
     SELECT
         op.orderId,
-        SUM(mp.productPrice * op.qty) AS packagePrice
+        SUM(mp.packageFee * op.qty) AS packagePrice
     FROM orderpackage op
     JOIN marketplacepackages mp
         ON mp.id = op.packageId
@@ -1613,7 +1613,7 @@ exports.getMarketPlacePremadePackagesItemsDao = (orderId) => {
         SELECT 
           po.id AS processOrderId,
           mp.displayName AS name,
-          mp.productPrice AS price,
+          mp.packageFee AS price,
           op.id AS packageId,
           op.qty AS packageQty
         FROM processorders po

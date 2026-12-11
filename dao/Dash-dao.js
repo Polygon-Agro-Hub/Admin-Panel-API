@@ -500,7 +500,7 @@ const SendGeneratedPasswordDao = async (email, password, empId, firstName) => {
   }
 };
 
-const getAllSalesCustomers = (page, limit, searchText, ratingFilter, agentFilter) => {
+const getAllSalesCustomers = (page, limit, searchText, ratingFilter, agentFilter, city) => {
   return new Promise((resolve, reject) => {
     const offset = (page - 1) * limit;
 
@@ -516,7 +516,7 @@ const getAllSalesCustomers = (page, limit, searchText, ratingFilter, agentFilter
         CUS.id, CUS.cusId, CUS.phoneNumber, CUS.title,CUS.nearesCity,
         CUS.firstName, CUS.lastName, CUS.email, CUS.rateofCus,
         SA.empId, SA.firstName AS salesAgentFirstName, SA.lastName AS salesAgentLastName,
-        CUS.created_at,
+        CUS.created_at, CUS.creditLimit, CUS.buyerType,
         (SELECT COUNT(*) FROM orders WHERE userId = CUS.id) AS totOrders
       FROM   marketplaceusers  CUS
       INNER JOIN salesagent    SA  ON CUS.salesAgent = SA.id
@@ -546,6 +546,13 @@ const getAllSalesCustomers = (page, limit, searchText, ratingFilter, agentFilter
       dataSql  += ratingCondition;
       countParams.push(ratingFilter);
       dataParams .push(ratingFilter);
+    }
+
+    if (city) {
+      countSql += ` AND CUS.nearesCity LIKE ? `;
+      dataSql += ` AND CUS.nearesCity LIKE ? `;
+      countParams.push(`%${city}%`);
+      dataParams.push(`%${city}%`);
     }
 
     if (agentFilter) {
@@ -1211,7 +1218,7 @@ const getSalesDashboard = async () => {
         JOIN orders o ON o.id = p.orderId
         WHERE o.orderApp = 'Dash'
       ) sales ON sales.packageId = mp.id
-      WHERE mp.displayName IS NOT NULL
+      WHERE mp.displayName IS NOT NULL AND mp.isValid = 1
       GROUP BY mp.id, mp.displayName
       ORDER BY mp.displayName ASC
     `),

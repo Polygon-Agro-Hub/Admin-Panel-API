@@ -10,7 +10,7 @@ exports.getAllCustomers = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    const { page, limit, searchText, agentFilter } =
+    const { page, limit, searchText, agentFilter, city } =
       await ValidateSchema.getAllSalesAgentsSchema.validateAsync(req.query);
 
     // ratingFilter is optional – validate allowed values manually
@@ -28,6 +28,7 @@ exports.getAllCustomers = async (req, res) => {
       searchText,
       ratingFilter,
       agentFilter,
+      city
     );
 
     return res.json({ items, total });

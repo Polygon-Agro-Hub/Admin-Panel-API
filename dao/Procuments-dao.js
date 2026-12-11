@@ -721,7 +721,7 @@ exports.getOrderPackagesByOrderId = (orderId) => {
           po.invNo,
           op.packageId,
           mp.displayName,
-          mp.productPrice,
+          mp.productPrice AS productPrice,
           opi.id as itemId,
           opi.productType,
           opi.productId,
