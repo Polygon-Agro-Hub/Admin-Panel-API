@@ -516,7 +516,7 @@ const getAllSalesCustomers = (page, limit, searchText, ratingFilter, agentFilter
         CUS.id, CUS.cusId, CUS.phoneNumber, CUS.title,CUS.nearesCity,
         CUS.firstName, CUS.lastName, CUS.email, CUS.rateofCus,
         SA.empId, SA.firstName AS salesAgentFirstName, SA.lastName AS salesAgentLastName,
-        CUS.created_at, CUS.creditLimit,
+        CUS.created_at, CUS.creditLimit, CUS.buyerType,
         (SELECT COUNT(*) FROM orders WHERE userId = CUS.id) AS totOrders
       FROM   marketplaceusers  CUS
       INNER JOIN salesagent    SA  ON CUS.salesAgent = SA.id
