@@ -31,7 +31,7 @@ exports.CreateCoupenValidation = Joi.object({
 });
 
 exports.CreateVoucherValidation = Joi.object({
-  category: Joi.string().required(),
+  category: Joi.string().valid("Voucher", "Giveaway").required(),
   initialCode: Joi.string()
     .trim()
     .pattern(/^[A-Za-z0-9]{1,4}$/)
