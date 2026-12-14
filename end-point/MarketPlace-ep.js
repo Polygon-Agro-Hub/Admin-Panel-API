@@ -177,8 +177,9 @@ exports.createCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    // Voucher flow
-    if (String(req.body.category || "").toLowerCase() === "voucher") {
+    // Voucher / Giveaway Voucher flow
+    const category = String(req.body.category || "").toLowerCase();
+    if (category === "voucher" || category === "giveaway") {
       return await createVoucher(req, res);
     }
 
@@ -240,6 +241,10 @@ const createVoucher = async (req, res) => {
 
   // frontend label -> DB enum value
   voucher.applicatedTo = APPLICATED_TO_MAP[voucher.applicatedTo];
+
+  // Giveaway vouchers are single-use: always 1 order per voucher
+  voucher.isGiveaway = String(voucher.category).toLowerCase() === "giveaway";
+  if (voucher.isGiveaway) voucher.allowCount = 1;
 
   const initialCodeExists =
     await MarketPlaceDao.checkVoucherInitialCodeExistsDAO(voucher.initialCode);
@@ -729,6 +734,13 @@ exports.getMarketplacePackageById = async (req, res) => {
       // Package Price is stored in the packageFee column
       packagePrice:
         firstRow.packageFee != null ? parseFloat(firstRow.packageFee) : null,
+      // 3 / 6 / 12 month subscription prices (Recurring packages)
+      quarterlyPrice:
+        firstRow.quarterlyPrice != null ? parseFloat(firstRow.quarterlyPrice) : null,
+      halfYearPrice:
+        firstRow.halfYearPrice != null ? parseFloat(firstRow.halfYearPrice) : null,
+      annualPrice:
+        firstRow.annualPrice != null ? parseFloat(firstRow.annualPrice) : null,
       productPrice,
       packageFee: packingFee, // Packaging Fee (packingFee column)
       serviceFee,

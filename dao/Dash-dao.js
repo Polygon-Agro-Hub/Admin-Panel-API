@@ -516,7 +516,7 @@ const getAllSalesCustomers = (page, limit, searchText, ratingFilter, agentFilter
         CUS.id, CUS.cusId, CUS.phoneNumber, CUS.title,CUS.nearesCity,
         CUS.firstName, CUS.lastName, CUS.email, CUS.rateofCus,
         SA.empId, SA.firstName AS salesAgentFirstName, SA.lastName AS salesAgentLastName,
-        CUS.created_at, CUS.creditLimit,
+        CUS.created_at, CUS.creditLimit, CUS.buyerType,
         (SELECT COUNT(*) FROM orders WHERE userId = CUS.id) AS totOrders
       FROM   marketplaceusers  CUS
       INNER JOIN salesagent    SA  ON CUS.salesAgent = SA.id
@@ -1218,7 +1218,7 @@ const getSalesDashboard = async () => {
         JOIN orders o ON o.id = p.orderId
         WHERE o.orderApp = 'Dash'
       ) sales ON sales.packageId = mp.id
-      WHERE mp.displayName IS NOT NULL
+      WHERE mp.displayName IS NOT NULL AND mp.isValid = 1
       GROUP BY mp.id, mp.displayName
       ORDER BY mp.displayName ASC
     `),
