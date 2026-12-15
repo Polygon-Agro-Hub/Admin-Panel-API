@@ -97,6 +97,10 @@ exports.createProductTypeSchema = Joi.object({
 
 exports.getAllPackageSchema = Joi.object({
   searchText: Joi.string().optional(),
+  // Last defined date filter (YYYY-MM-DD)
+  date: Joi.string()
+    .pattern(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
 });
 
 exports.getAllRetailOrderSchema = Joi.object({
