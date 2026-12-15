@@ -291,7 +291,7 @@ exports.getAllCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    const { page, limit, category, status, types, searchText } =
+    const { page, limit, category, status, types, searchText, usedStatus } =
       await MarketPriceValidate.couponQuaryParamSchema.validateAsync(req.query);
 
     const offset = (page - 1) * limit;
@@ -303,6 +303,7 @@ exports.getAllCoupen = async (req, res) => {
       status,
       types,
       searchText,
+      usedStatus,
     );
 
     res.json({ total, items });
@@ -634,25 +635,6 @@ exports.deleteMarketplacePackages = async (req, res) => {
     return res
       .status(500)
       .json({ error: "An error occurred while deleting the marketplace item" });
-  }
-};
-
-exports.getMarketplacePackagesByDate = async (req, res) => {
-  try {
-    const { date, packageType } = req.query;
-
-    if (!date) {
-      return res.status(400).json({
-        success: false,
-        message: "date query parameter is required (format: YYYY-MM-DD)",
-      });
-    }
-
-    const data = await MarketPlaceDao.getMarketplacePackagesByDateDAO(date, packageType);
-    res.status(200).json({ success: true, data });
-  } catch (error) {
-    console.error("Error in getMarketplacePackagesByDate:", error);
-    res.status(500).json({ success: false, message: "Internal Server Error" });
   }
 };
 

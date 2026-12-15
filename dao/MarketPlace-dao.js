@@ -356,6 +356,7 @@ exports.getAllCoupenDAO = (
   status,
   types,
   searchText,
+  usedStatus,
 ) => {
   return new Promise((resolve, reject) => {
     let countParms = [category];
@@ -390,6 +391,16 @@ exports.getAllCoupenDAO = (
       const searchPattern = `%${searchText}%`;
       countParms.push(searchPattern);
       dataParms.push(searchPattern);
+    }
+
+    // Used filter only applies to giveaway vouchers (used = usedCount >= 1)
+    if (usedStatus && category === "Giveaway") {
+      const usedCondition =
+        usedStatus === "Yes"
+          ? " AND COALESCE(c.usedCount, 0) >= 1 "
+          : " AND COALESCE(c.usedCount, 0) = 0 ";
+      countSql += usedCondition;
+      dataSql += usedCondition;
     }
 
     // Type filter only applies to promos
@@ -765,9 +776,10 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
       sqlParams.push(`%${searchText}%`);
     }
 
+    // Packages whose latest definition was made on the given day
     if (date) {
-      whereConditions.push(`DP.defineDate >= ?`);
-      sqlParams.push(`${date} 00:00:00`);
+      whereConditions.push(`DATE(DP.defineDate) = ?`);
+      sqlParams.push(date);
     }
 
     if (whereConditions.length > 0) {
@@ -817,103 +829,6 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
           packageType,
           startDate,
           endDate,
-        });
-      });
-
-      resolve(Object.values(groupedData));
-    });
-  });
-};
-
-exports.getMarketplacePackagesByDateDAO = (date, packageType) => {
-  return new Promise((resolve, reject) => {
-    const sqlParams = [];
-
-    let sql = `
-      SELECT
-        MP.id,
-        MP.displayName,
-        MP.packageType,
-        (MP.packageFee) AS total,
-        MP.status,
-        (
-          SELECT DP.createdAt
-          FROM definepackage DP
-          WHERE DP.packageId = MP.id
-          ORDER BY DP.createdAt DESC
-          LIMIT 1
-        ) AS defineDate,
-        (
-          SELECT U.userName
-          FROM agro_world_admin.adminusers U
-          WHERE U.id = (
-            SELECT DP.adminId
-            FROM definepackage DP
-            WHERE DP.packageId = MP.id
-            ORDER BY DP.createdAt DESC
-            LIMIT 1
-          )
-        ) AS adminUser
-      FROM marketplacepackages MP
-      WHERE (
-        SELECT DATE(DP.createdAt)
-        FROM definepackage DP
-        WHERE DP.packageId = MP.id
-        ORDER BY DP.createdAt DESC
-        LIMIT 1
-      ) = ?
-    `;
-
-    sqlParams.push(date); // format: 'YYYY-MM-DD'
-
-    if (packageType) {
-      sql += ` AND MP.packageType = ? `;
-      sqlParams.push(packageType);
-    }
-
-    sql += ` ORDER BY MP.status ASC, MP.displayName ASC `;
-
-    collectionofficer.query(sql, sqlParams, (err, results) => {
-      if (err) return reject(err);
-
-      const groupedData = {};
-
-      results.forEach((pkg) => {
-        const {
-          status,
-          id,
-          displayName,
-          packageType,
-          image,
-          description,
-          total,
-          discount,
-          subtotal,
-          defineDate,
-          adminUser,
-          created_at,
-        } = pkg;
-
-        if (!groupedData[status]) {
-          groupedData[status] = {
-            status,
-            packages: [],
-          };
-        }
-
-        groupedData[status].packages.push({
-          id,
-          displayName,
-          packageType,
-          image,
-          description,
-          total,
-          status,
-          discount,
-          subtotal,
-          defineDate,
-          adminUser,
-          createdAt: created_at,
         });
       });
 
@@ -1044,6 +959,7 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
       LEFT JOIN packagedetails pd ON mp.id = pd.packageId
       LEFT JOIN producttypes pt ON pd.productTypeId = pt.id
       WHERE mp.id = ?
+      ORDER BY pt.typeName ASC
     `;
 
     collectionofficer.query(sql, [packageId], (err, results) => {
@@ -4021,6 +3937,7 @@ exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
       UPDATE coupon
       SET status = ?, modifyBy = ?, modifyAt = NOW()
       WHERE id = ? AND status != 'Finished'
+        AND NOT (category = 'Giveaway' AND COALESCE(usedCount, 0) >= 1)
     `;
 
     collectionofficer.query(sql, [status, modifyBy, id], (err, results) => {
