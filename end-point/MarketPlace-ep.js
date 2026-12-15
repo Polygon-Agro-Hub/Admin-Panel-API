@@ -291,7 +291,7 @@ exports.getAllCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    const { page, limit, category, status, types, searchText } =
+    const { page, limit, category, status, types, searchText, usedStatus } =
       await MarketPriceValidate.couponQuaryParamSchema.validateAsync(req.query);
 
     const offset = (page - 1) * limit;
@@ -303,6 +303,7 @@ exports.getAllCoupen = async (req, res) => {
       status,
       types,
       searchText,
+      usedStatus,
     );
 
     res.json({ total, items });

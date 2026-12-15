@@ -65,8 +65,9 @@ exports.CreateVoucherValidation = Joi.object({
 exports.couponQuaryParamSchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(10),
-  category: Joi.string().valid("Promos", "Vouchers").required(),
+  category: Joi.string().valid("Promos", "Vouchers", "Giveaway").required(),
   status: Joi.string().optional(),
+  usedStatus: Joi.string().valid("Yes", "No").optional(),
   types: Joi.string().optional(),
   searchText: Joi.string().optional(),
 });

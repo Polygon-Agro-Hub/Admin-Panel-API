@@ -356,6 +356,7 @@ exports.getAllCoupenDAO = (
   status,
   types,
   searchText,
+  usedStatus,
 ) => {
   return new Promise((resolve, reject) => {
     let countParms = [category];
@@ -390,6 +391,16 @@ exports.getAllCoupenDAO = (
       const searchPattern = `%${searchText}%`;
       countParms.push(searchPattern);
       dataParms.push(searchPattern);
+    }
+
+    // Used filter only applies to giveaway vouchers (used = usedCount >= 1)
+    if (usedStatus && category === "Giveaway") {
+      const usedCondition =
+        usedStatus === "Yes"
+          ? " AND COALESCE(c.usedCount, 0) >= 1 "
+          : " AND COALESCE(c.usedCount, 0) = 0 ";
+      countSql += usedCondition;
+      dataSql += usedCondition;
     }
 
     // Type filter only applies to promos
@@ -1044,6 +1055,7 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
       LEFT JOIN packagedetails pd ON mp.id = pd.packageId
       LEFT JOIN producttypes pt ON pd.productTypeId = pt.id
       WHERE mp.id = ?
+      ORDER BY pt.typeName ASC
     `;
 
     collectionofficer.query(sql, [packageId], (err, results) => {
@@ -4036,6 +4048,7 @@ exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
       UPDATE coupon
       SET status = ?, modifyBy = ?, modifyAt = NOW()
       WHERE id = ? AND status != 'Finished'
+        AND NOT (category = 'Giveaway' AND COALESCE(usedCount, 0) >= 1)
     `;
 
     collectionofficer.query(sql, [status, modifyBy, id], (err, results) => {
