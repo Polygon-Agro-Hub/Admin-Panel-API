@@ -40,3 +40,13 @@ exports.endCollectionShiftSchema = Joi.object({
     .messages({ "string.pattern.base": "date must be in YYYY-MM-DD format" }),
   ids: Joi.array().items(Joi.number().integer().positive()).min(1).unique().required(),
 });
+
+exports.getRecurringSubscriptionOrdersSchema = Joi.object({
+  kind: Joi.string().valid("Recurring", "Subscription").default("Recurring"),
+  status: Joi.string().valid("Active", "Paused", "Finished", "Cancelled").optional(),
+  packageId: Joi.number().integer().positive().optional(),
+});
+
+exports.getRecurringPlanOrdersSchema = Joi.object({
+  id: Joi.number().integer().positive().required(), // orders.id of the plan
+});

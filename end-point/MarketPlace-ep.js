@@ -177,8 +177,9 @@ exports.createCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    // Voucher flow
-    if (String(req.body.category || "").toLowerCase() === "voucher") {
+    // Voucher / Giveaway Voucher flow
+    const category = String(req.body.category || "").toLowerCase();
+    if (category === "voucher" || category === "giveaway") {
       return await createVoucher(req, res);
     }
 
@@ -241,6 +242,10 @@ const createVoucher = async (req, res) => {
   // frontend label -> DB enum value
   voucher.applicatedTo = APPLICATED_TO_MAP[voucher.applicatedTo];
 
+  // Giveaway vouchers are single-use: always 1 order per voucher
+  voucher.isGiveaway = String(voucher.category).toLowerCase() === "giveaway";
+  if (voucher.isGiveaway) voucher.allowCount = 1;
+
   const initialCodeExists =
     await MarketPlaceDao.checkVoucherInitialCodeExistsDAO(voucher.initialCode);
   if (initialCodeExists) {
@@ -286,7 +291,7 @@ exports.getAllCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    const { page, limit, category, status, types, searchText } =
+    const { page, limit, category, status, types, searchText, usedStatus } =
       await MarketPriceValidate.couponQuaryParamSchema.validateAsync(req.query);
 
     const offset = (page - 1) * limit;
@@ -298,6 +303,7 @@ exports.getAllCoupen = async (req, res) => {
       status,
       types,
       searchText,
+      usedStatus,
     );
 
     res.json({ total, items });
@@ -632,25 +638,6 @@ exports.deleteMarketplacePackages = async (req, res) => {
   }
 };
 
-exports.getMarketplacePackagesByDate = async (req, res) => {
-  try {
-    const { date, packageType } = req.query;
-
-    if (!date) {
-      return res.status(400).json({
-        success: false,
-        message: "date query parameter is required (format: YYYY-MM-DD)",
-      });
-    }
-
-    const data = await MarketPlaceDao.getMarketplacePackagesByDateDAO(date, packageType);
-    res.status(200).json({ success: true, data });
-  } catch (error) {
-    console.error("Error in getMarketplacePackagesByDate:", error);
-    res.status(500).json({ success: false, message: "Internal Server Error" });
-  }
-};
-
 exports.updateMarketplacePackage = async (req, res) => {
   try {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
@@ -715,7 +702,7 @@ exports.getMarketplacePackageById = async (req, res) => {
     const packingFee = parseFloat(firstRow.packingFee) || 0;
     const serviceFee = parseFloat(firstRow.serviceFee) || 0;
 
-    const total = productPrice + packingFee + serviceFee;
+    const total = parseFloat(firstRow.packageFee) || 0;
     const packageItems = await MarketPlaceDao.getPackageEachItemsDao(id);
 
     const packageData = {
@@ -726,8 +713,18 @@ exports.getMarketplacePackageById = async (req, res) => {
       packageType: firstRow.packageType,
       startDate: firstRow.startDate,
       endDate: firstRow.endDate,
+      // Package Price is stored in the packageFee column
+      packagePrice:
+        firstRow.packageFee != null ? parseFloat(firstRow.packageFee) : null,
+      // 3 / 6 / 12 month subscription prices (Recurring packages)
+      quarterlyPrice:
+        firstRow.quarterlyPrice != null ? parseFloat(firstRow.quarterlyPrice) : null,
+      halfYearPrice:
+        firstRow.halfYearPrice != null ? parseFloat(firstRow.halfYearPrice) : null,
+      annualPrice:
+        firstRow.annualPrice != null ? parseFloat(firstRow.annualPrice) : null,
       productPrice,
-      packageFee: packingFee,
+      packageFee: packingFee, // Packaging Fee (packingFee column)
       serviceFee,
       approximatedPrice: parseFloat(total.toFixed(2)),
       imageUrl:
@@ -770,10 +767,7 @@ exports.getMarketplacePackageWithDetailsById = async (req, res) => {
     const definePackageData =
       await MarketPlaceDao.getDefinePackageItemsByPackageIdDAO(id);
 
-    const baseTotal =
-      packageData.productPrice +
-      packageData.packingFee +
-      packageData.serviceFee;
+    const baseTotal = packageData.packageFee;
 
     const productsTotal = packageData.packageDetails.reduce((sum, item) => {
       return sum + (item.productType?.price || 0) * item.qty;
@@ -792,6 +786,7 @@ exports.getMarketplacePackageWithDetailsById = async (req, res) => {
         basePrice: packageData.productPrice,
         packingFee: packageData.packingFee,
         serviceFee: packageData.serviceFee,
+        packageFee: packageData.packageFee,
         productsTotal,
         definePackageTotal: definePackageData.totalPrice,
         grandTotal,
@@ -1639,7 +1634,7 @@ exports.checkPackageDisplayNameExists = async (req, res) => {
 
 exports.getAllRetailCustomers = async (req, res) => {
   try {
-    const { page, limit, searchText, ratingFilter } =
+    const { page, limit, searchText, ratingFilter, city } =
       await MarketPriceValidate.getmarketplaceCustomerParamSchema.validateAsync(
         req.query,
       );
@@ -1649,7 +1644,8 @@ exports.getAllRetailCustomers = async (req, res) => {
       limit,
       offset,
       searchText,
-      ratingFilter,   // ← new param
+      ratingFilter,
+      city
     );
 
     return res.status(200).json({ total, items });
@@ -1881,7 +1877,7 @@ exports.createDefinePackageWithItems = async (req, res) => {
 
 exports.getAllWholesaleCustomers = async (req, res) => {
   try {
-    const { page, limit, searchText, ratingFilter } =
+    const { page, limit, searchText, ratingFilter, city } =
       await MarketPriceValidate.getmarketplaceCustomerParamSchema.validateAsync(
         req.query,
       );
@@ -1892,6 +1888,7 @@ exports.getAllWholesaleCustomers = async (req, res) => {
       offset,
       searchText,
       ratingFilter,
+      city
     );
 
     return res.status(200).json({ total, items });
@@ -2220,10 +2217,7 @@ exports.getMarketplacePackageBeforeDate = async (req, res) => {
     const definePackageData =
       await MarketPlaceDao.getDefinePackageItemsBeforeDateDAO(id, date);
 
-    const baseTotal =
-      packageData.productPrice +
-      packageData.packingFee +
-      packageData.serviceFee;
+    const baseTotal = packageData.packageFee;
 
     const productsTotal = packageData.packageDetails.reduce((sum, item) => {
       return sum + (item.productType?.price || 0) * item.qty;

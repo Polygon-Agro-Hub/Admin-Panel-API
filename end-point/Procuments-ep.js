@@ -1858,3 +1858,49 @@ exports.endCollectionShift = async (req, res) => {
     res.status(500).json({ status: false, error: "An error occurred while ending the collection shift." });
   }
 };
+
+exports.getRecurringSubscriptionOrders = async (req, res) => {
+  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+  console.log(fullUrl);
+  try {
+    const { kind, status, packageId } =
+      await ProcumentsValidateSchema.getRecurringSubscriptionOrdersSchema.validateAsync(req.query);
+
+    const result = await procumentDao.getRecurringSubscriptionOrdersDao(kind, status, packageId);
+    res.status(200).json({ status: true, ...result });
+  } catch (err) {
+    if (err.isJoi) {
+      return res.status(400).json({ status: false, error: err.details[0].message });
+    }
+    console.error("Error fetching recurring & subscription orders:", err);
+    res.status(500).json({
+      status: false,
+      error: "An error occurred while fetching recurring and subscription orders.",
+    });
+  }
+};
+
+exports.getRecurringPlanOrders = async (req, res) => {
+  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+  console.log(fullUrl);
+  try {
+    const { id } = await ProcumentsValidateSchema.getRecurringPlanOrdersSchema.validateAsync(
+      req.params
+    );
+
+    const result = await procumentDao.getRecurringPlanOrdersDao(id);
+    if (!result) {
+      return res.status(404).json({ status: false, error: "Order plan not found." });
+    }
+    res.status(200).json({ status: true, ...result });
+  } catch (err) {
+    if (err.isJoi) {
+      return res.status(400).json({ status: false, error: err.details[0].message });
+    }
+    console.error("Error fetching recurring plan orders:", err);
+    res.status(500).json({
+      status: false,
+      error: "An error occurred while fetching the plan orders.",
+    });
+  }
+};

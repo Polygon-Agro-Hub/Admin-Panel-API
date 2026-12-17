@@ -298,4 +298,16 @@ router.post(
   ProcumentsEP.endCollectionShift
 );
 
+router.get(
+  "/get-recurring-subscription-orders",
+  authMiddleware,
+  ProcumentsEP.getRecurringSubscriptionOrders
+);
+
+router.get(
+  "/get-recurring-plan-orders/:id",
+  authMiddleware,
+  ProcumentsEP.getRecurringPlanOrders
+);
+
 module.exports = router;

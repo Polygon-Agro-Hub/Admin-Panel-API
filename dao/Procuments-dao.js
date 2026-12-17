@@ -721,7 +721,7 @@ exports.getOrderPackagesByOrderId = (orderId) => {
           po.invNo,
           op.packageId,
           mp.displayName,
-          mp.productPrice,
+          mp.productPrice AS productPrice,
           opi.id as itemId,
           opi.productType,
           opi.productId,
@@ -2999,4 +2999,216 @@ exports.endCollectionShiftDao = async (date, ids) => {
   } finally {
     conn.release();
   }
+};
+
+// Recurring = Regular orders scheduled once/twice a week; Subscription = Subscription orders.
+// Only orders with an ordersubcriptions row are plans (that row holds the plan status).
+const RECURRING_PLAN_SQL = `(o.ordType = 'Regular' AND o.sheduleType IN ('Once a Week', 'Twice a Week'))`;
+const SUBSCRIPTION_PLAN_SQL = `(o.ordType = 'Subscription')`;
+
+/**
+ * Recurring & Subscription order plans for the procurement page.
+ * Returns status counts (both kinds together), the plans of one kind
+ * (optionally filtered by status / package), and the subscription package list.
+ */
+exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
+  const db = collectionofficer.promise();
+
+  const [countRows] = await db.query(
+    `
+      SELECT os.grpStatus AS status, COUNT(*) AS total
+      FROM collection_officer.orders o
+      JOIN collection_officer.ordersubcriptions os ON os.orderId = o.id
+      WHERE ${RECURRING_PLAN_SQL} OR ${SUBSCRIPTION_PLAN_SQL}
+      GROUP BY os.grpStatus
+    `
+  );
+  const counts = { Active: 0, Paused: 0, Finished: 0, Cancelled: 0 };
+  countRows.forEach((r) => {
+    if (r.status in counts) counts[r.status] = Number(r.total);
+  });
+
+  const where = [kind === "Subscription" ? SUBSCRIPTION_PLAN_SQL : RECURRING_PLAN_SQL];
+  const params = [];
+  if (status) {
+    where.push("os.grpStatus = ?");
+    params.push(status);
+  }
+  if (packageId) {
+    where.push(`EXISTS (
+      SELECT 1
+      FROM collection_officer.processorders pp
+      JOIN collection_officer.orderpackage opp ON opp.orderId = pp.id
+      WHERE pp.orderId = o.id AND opp.packageId = ?
+    )`);
+    params.push(packageId);
+  }
+
+  const [rows] = await db.query(
+    `
+      SELECT
+        o.id AS orderId,
+        o.ordType,
+        o.sheduleType,
+        o.selectedDays,
+        o.delivaryMethod,
+        o.fullName,
+        os.grpStatus AS status,
+        rp.invNo AS recentInvNo,
+        rp.status AS recentStatus,
+        (
+          SELECT GROUP_CONCAT(DISTINCT mp.displayName ORDER BY mp.displayName SEPARATOR '||')
+          FROM collection_officer.processorders p2
+          JOIN collection_officer.orderpackage op ON op.orderId = p2.id
+          JOIN collection_officer.marketplacepackages mp ON mp.id = op.packageId
+          WHERE p2.orderId = o.id
+        ) AS packageNames
+      FROM collection_officer.orders o
+      JOIN collection_officer.ordersubcriptions os ON os.orderId = o.id
+      -- Most recent process order created for the plan
+      LEFT JOIN collection_officer.processorders rp ON rp.id = (
+        SELECT p.id
+        FROM collection_officer.processorders p
+        WHERE p.orderId = o.id
+        ORDER BY p.createdAt DESC, p.id DESC
+        LIMIT 1
+      )
+      WHERE ${where.join(" AND ")}
+      ORDER BY o.createdAt DESC, o.id DESC
+    `,
+    params
+  );
+
+  const plans = rows.map((r) => {
+    let selectedDays = r.selectedDays;
+    if (typeof selectedDays === "string") {
+      try {
+        selectedDays = JSON.parse(selectedDays);
+      } catch {
+        selectedDays = null;
+      }
+    }
+    return {
+      ...r,
+      selectedDays: Array.isArray(selectedDays) ? selectedDays : [],
+      packageNames: r.packageNames
+        ? r.packageNames.split("||").map((n) => n.trim()).filter(Boolean)
+        : [],
+    };
+  });
+
+  const [packages] = await db.query(
+    `
+      SELECT DISTINCT mp.id, TRIM(mp.displayName) AS displayName
+      FROM collection_officer.orders o
+      JOIN collection_officer.ordersubcriptions os ON os.orderId = o.id
+      JOIN collection_officer.processorders p ON p.orderId = o.id
+      JOIN collection_officer.orderpackage op ON op.orderId = p.id
+      JOIN collection_officer.marketplacepackages mp ON mp.id = op.packageId
+      WHERE ${SUBSCRIPTION_PLAN_SQL}
+      ORDER BY displayName
+    `
+  );
+
+  return { counts, plans, packages };
+};
+
+/**
+ * One recurring / subscription plan (by orders.id) with all of its process orders
+ * (one is created for each scheduled delivery). Resolves null when the plan doesn't exist.
+ */
+exports.getRecurringPlanOrdersDao = async (orderId) => {
+  const db = collectionofficer.promise();
+
+  const [[plan]] = await db.query(
+    `
+      SELECT
+        o.id AS orderId,
+        o.ordType,
+        o.orderApp,
+        o.isPackage,
+        o.sheduleType,
+        o.selectedDays,
+        o.sheduleTime,
+        o.delivaryMethod,
+        o.validityPeriod,
+        os.grpStatus AS status,
+        DATE_FORMAT(os.lastSheduleDate, '%Y-%m-%d') AS lastSheduleDate,
+        mu.title,
+        mu.firstName,
+        mu.lastName,
+        mu.phoneCode,
+        mu.phoneNumber,
+        mu.buyerType,
+        mu.companyName,
+        mu.companyPhoneCode,
+        mu.companyPhone,
+        (
+          SELECT GROUP_CONCAT(DISTINCT mp.displayName ORDER BY mp.displayName SEPARATOR '||')
+          FROM collection_officer.processorders p2
+          JOIN collection_officer.orderpackage op ON op.orderId = p2.id
+          JOIN collection_officer.marketplacepackages mp ON mp.id = op.packageId
+          WHERE p2.orderId = o.id
+        ) AS packageNames
+      FROM collection_officer.orders o
+      JOIN collection_officer.ordersubcriptions os ON os.orderId = o.id
+      LEFT JOIN collection_officer.marketplaceusers mu ON mu.id = o.userId
+      WHERE o.id = ?
+        AND (${RECURRING_PLAN_SQL} OR ${SUBSCRIPTION_PLAN_SQL})
+      LIMIT 1
+    `,
+    [orderId]
+  );
+
+  if (!plan) return null;
+
+  let selectedDays = plan.selectedDays;
+  if (typeof selectedDays === "string") {
+    try {
+      selectedDays = JSON.parse(selectedDays);
+    } catch {
+      selectedDays = null;
+    }
+  }
+
+  const [orders] = await db.query(
+    `
+      SELECT
+        po.id,
+        po.invNo,
+        DATE_FORMAT(po.sheduleDate, '%Y-%m-%d') AS sheduleDate,
+        po.paymentMethod,
+        po.isPaid,
+        po.amount,
+        po.creditPaid,
+        po.moneyPaid,
+        po.status,
+        po.isConfirmed,
+        po.isFinalized,
+        po.qrCode,
+        -- Same packing status as the retail orders list (used for the post-invoice rule)
+        (
+          SELECT CASE WHEN SUM(CASE WHEN op2.packingStatus = 'Todo' THEN 1 ELSE 0 END) > 0
+                      THEN 'Todo' ELSE 'Dispatch' END
+          FROM collection_officer.orderpackage op2
+          WHERE op2.orderId = po.id
+        ) AS packingStatus,
+        po.createdAt
+      FROM collection_officer.processorders po
+      WHERE po.orderId = ?
+      ORDER BY po.sheduleDate DESC, po.id DESC
+    `,
+    [orderId]
+  );
+
+  return {
+    plan: {
+      ...plan,
+      selectedDays: Array.isArray(selectedDays) ? selectedDays : [],
+      packageNames: plan.packageNames
+        ? plan.packageNames.split("||").map((n) => n.trim()).filter(Boolean)
+        : [],
+    },
+    orders,
+  };
 };

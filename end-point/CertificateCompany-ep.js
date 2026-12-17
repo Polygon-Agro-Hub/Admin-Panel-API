@@ -24,6 +24,13 @@ exports.createCertificateCompany = async (req, res) => {
       address,
     } = value;
 
+    // Company logo is required
+    if (!req.file) {
+      return res
+        .status(400)
+        .json({ message: "Company logo is required", status: false });
+    }
+
     // Get userId from JWT
     const userId = req.user?.userId;
     if (!userId) {
@@ -373,6 +380,13 @@ exports.updateCertificateCompany = async (req, res) => {
 
     const oldLogoUrl = currentCompany.logo || null;
     let logoUrl = oldLogoUrl;
+
+    // Company logo is required: either a new upload or an existing logo
+    if (!req.file && !oldLogoUrl) {
+      return res
+        .status(400)
+        .json({ message: "Company logo is required", status: false });
+    }
 
     // 1. Upload the new logo first (old logo is untouched)
     if (req.file) {

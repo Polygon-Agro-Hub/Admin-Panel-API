@@ -8,6 +8,7 @@ exports.getAllSalesAgentsSchema = Joi.object({
     searchText: Joi.string().optional(),
     ratingFilter: Joi.string().valid('VVIP', 'VIP', 'COR', 'NOR', 'VVP').allow('').optional(),
     agentFilter: Joi.number().integer().optional(),
+    city: Joi.string().allow("").optional(),
 });
 
 exports.deleteSalesAgentSchema = Joi.object({
