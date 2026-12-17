@@ -298,7 +298,7 @@ exports.checkVoucherInitialCodeExistsDAO = (initialCode) => {
     const sql = `
       SELECT id
       FROM coupon
-      WHERE category = 'Vouchers' AND code REGEXP ?
+      WHERE category IN ('Vouchers', 'Giveaway') AND code REGEXP ?
       LIMIT 1
     `;
     collectionofficer.query(sql, [`^${initialCode}[0-9]{5}$`], (err, results) => {
@@ -328,7 +328,7 @@ exports.createVoucherDAO = (voucher, codes, modifyBy) => {
     `;
     const rows = codes.map((code) => [
       code,
-      "Vouchers",
+      voucher.isGiveaway ? "Giveaway" : "Vouchers",
       "Fixed Amount",
       null,
       voucher.status,
@@ -356,6 +356,7 @@ exports.getAllCoupenDAO = (
   status,
   types,
   searchText,
+  usedStatus,
 ) => {
   return new Promise((resolve, reject) => {
     let countParms = [category];
@@ -390,6 +391,16 @@ exports.getAllCoupenDAO = (
       const searchPattern = `%${searchText}%`;
       countParms.push(searchPattern);
       dataParms.push(searchPattern);
+    }
+
+    // Used filter only applies to giveaway vouchers (used = usedCount >= 1)
+    if (usedStatus && category === "Giveaway") {
+      const usedCondition =
+        usedStatus === "Yes"
+          ? " AND COALESCE(c.usedCount, 0) >= 1 "
+          : " AND COALESCE(c.usedCount, 0) = 0 ";
+      countSql += usedCondition;
+      dataSql += usedCondition;
     }
 
     // Type filter only applies to promos
@@ -511,7 +522,7 @@ exports.getAllProductCropCatogoryDAO = () => {
 exports.creatPackageDAO = async (data, profileImageUrl) => {
   return new Promise((resolve, reject) => {
     const sql =
-      "INSERT INTO marketplacepackages (displayName, status, packageFee, productPrice, packingFee, serviceFee, profit, image, description, packageType, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+      "INSERT INTO marketplacepackages (displayName, status, packageFee, quarterlyPrice, halfYearPrice, annualPrice, productPrice, packingFee, serviceFee, profit, image, description, packageType, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     // Convert ISO datetime strings to MySQL-compatible 'YYYY-MM-DD' format
     const formatDate = (value) => {
@@ -546,10 +557,18 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
             ).toFixed(2)
           );
 
+    // 3 / 6 / 12 month subscription prices apply to Recurring packages only.
+    // (Their profits are sent by the frontend but are not stored.)
+    const isRecurring = data.packageType === 'Recurring';
+    const tierPrice = (v) => (isRecurring && v != null && v !== '' ? toNum(v) : null);
+
     const values = [
       data.displayName,
       'Disabled', // status always defaults to Disabled on creation
-      data.packagePrice ?? null, // Package Price  -> packageFee
+      data.packagePrice ?? null, // Single Package Price -> packageFee
+      tierPrice(data.quarterlyPrice), // 3 Months  -> quarterlyPrice
+      tierPrice(data.halfYearPrice),  // 6 Months  -> halfYearPrice
+      tierPrice(data.annualPrice),    // 12 Months -> annualPrice
       data.productPrice,         // Price of Products -> productPrice
       data.packageFee,           // Packaging Fee  -> packingFee
       data.serviceFee,           // Service Fee    -> serviceFee
@@ -757,9 +776,10 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
       sqlParams.push(`%${searchText}%`);
     }
 
+    // Packages whose latest definition was made on the given day
     if (date) {
-      whereConditions.push(`DP.defineDate >= ?`);
-      sqlParams.push(`${date} 00:00:00`);
+      whereConditions.push(`DATE(DP.defineDate) = ?`);
+      sqlParams.push(date);
     }
 
     if (whereConditions.length > 0) {
@@ -809,103 +829,6 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
           packageType,
           startDate,
           endDate,
-        });
-      });
-
-      resolve(Object.values(groupedData));
-    });
-  });
-};
-
-exports.getMarketplacePackagesByDateDAO = (date, packageType) => {
-  return new Promise((resolve, reject) => {
-    const sqlParams = [];
-
-    let sql = `
-      SELECT
-        MP.id,
-        MP.displayName,
-        MP.packageType,
-        (MP.packageFee) AS total,
-        MP.status,
-        (
-          SELECT DP.createdAt
-          FROM definepackage DP
-          WHERE DP.packageId = MP.id
-          ORDER BY DP.createdAt DESC
-          LIMIT 1
-        ) AS defineDate,
-        (
-          SELECT U.userName
-          FROM agro_world_admin.adminusers U
-          WHERE U.id = (
-            SELECT DP.adminId
-            FROM definepackage DP
-            WHERE DP.packageId = MP.id
-            ORDER BY DP.createdAt DESC
-            LIMIT 1
-          )
-        ) AS adminUser
-      FROM marketplacepackages MP
-      WHERE (
-        SELECT DATE(DP.createdAt)
-        FROM definepackage DP
-        WHERE DP.packageId = MP.id
-        ORDER BY DP.createdAt DESC
-        LIMIT 1
-      ) = ?
-    `;
-
-    sqlParams.push(date); // format: 'YYYY-MM-DD'
-
-    if (packageType) {
-      sql += ` AND MP.packageType = ? `;
-      sqlParams.push(packageType);
-    }
-
-    sql += ` ORDER BY MP.status ASC, MP.displayName ASC `;
-
-    collectionofficer.query(sql, sqlParams, (err, results) => {
-      if (err) return reject(err);
-
-      const groupedData = {};
-
-      results.forEach((pkg) => {
-        const {
-          status,
-          id,
-          displayName,
-          packageType,
-          image,
-          description,
-          total,
-          discount,
-          subtotal,
-          defineDate,
-          adminUser,
-          created_at,
-        } = pkg;
-
-        if (!groupedData[status]) {
-          groupedData[status] = {
-            status,
-            packages: [],
-          };
-        }
-
-        groupedData[status].packages.push({
-          id,
-          displayName,
-          packageType,
-          image,
-          description,
-          total,
-          status,
-          discount,
-          subtotal,
-          defineDate,
-          adminUser,
-          createdAt: created_at,
         });
       });
 
@@ -986,7 +909,8 @@ exports.getMarketplacePackageByIdDAO = async (id) => {
       SELECT 
         mpp.id, mpp.displayName, mpp.image, mpp.status, mpp.description, 
         mpp.packageType, mpp.startDate, mpp.endDate,
-        mpp.packageFee, mpp.productPrice, mpp.packingFee, mpp.serviceFee
+        mpp.packageFee, mpp.quarterlyPrice, mpp.halfYearPrice, mpp.annualPrice,
+        mpp.productPrice, mpp.packingFee, mpp.serviceFee
       FROM collection_officer.marketplacepackages mpp
       WHERE mpp.id = ?;
     `;
@@ -1017,6 +941,10 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
         mp.packingFee,
         mp.serviceFee,
         mp.packageFee,
+        mp.quarterlyPrice,
+        mp.halfYearPrice,
+        mp.annualPrice,
+        mp.packageType,
         mp.profit,
         mp.created_at,
         pd.id AS detailId,
@@ -1031,6 +959,7 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
       LEFT JOIN packagedetails pd ON mp.id = pd.packageId
       LEFT JOIN producttypes pt ON pd.productTypeId = pt.id
       WHERE mp.id = ?
+      ORDER BY pt.typeName ASC
     `;
 
     collectionofficer.query(sql, [packageId], (err, results) => {
@@ -1049,6 +978,11 @@ exports.getMarketplacePackageByIdWithDetailsDAO = (packageId) => {
         description: results[0].description,
         status: results[0].status,
         packageFee: results[0].packageFee,
+        // 3 / 6 / 12 month subscription prices (Recurring packages only)
+        quarterlyPrice: results[0].quarterlyPrice,
+        halfYearPrice: results[0].halfYearPrice,
+        annualPrice: results[0].annualPrice,
+        packageType: results[0].packageType,
         productPrice: results[0].productPrice,
         packingFee: results[0].packingFee,
         serviceFee: results[0].serviceFee,
@@ -4003,6 +3937,7 @@ exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
       UPDATE coupon
       SET status = ?, modifyBy = ?, modifyAt = NOW()
       WHERE id = ? AND status != 'Finished'
+        AND NOT (category = 'Giveaway' AND COALESCE(usedCount, 0) >= 1)
     `;
 
     collectionofficer.query(sql, [status, modifyBy, id], (err, results) => {
