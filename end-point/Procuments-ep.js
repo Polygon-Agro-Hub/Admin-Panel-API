@@ -1887,8 +1887,10 @@ exports.getRecurringPlanOrders = async (req, res) => {
     const { id } = await ProcumentsValidateSchema.getRecurringPlanOrdersSchema.validateAsync(
       req.params
     );
+    const filters =
+      await ProcumentsValidateSchema.getRecurringPlanOrdersQuerySchema.validateAsync(req.query);
 
-    const result = await procumentDao.getRecurringPlanOrdersDao(id);
+    const result = await procumentDao.getRecurringPlanOrdersDao(id, filters);
     if (!result) {
       return res.status(404).json({ status: false, error: "Order plan not found." });
     }

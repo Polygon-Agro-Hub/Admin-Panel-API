@@ -50,3 +50,17 @@ exports.getRecurringSubscriptionOrdersSchema = Joi.object({
 exports.getRecurringPlanOrdersSchema = Joi.object({
   id: Joi.number().integer().positive().required(), // orders.id of the plan
 });
+
+// Filters for the plan's orders table
+exports.getRecurringPlanOrdersQuerySchema = Joi.object({
+  orderedDate: Joi.string()
+    .pattern(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .messages({ "string.pattern.base": "orderedDate must be in YYYY-MM-DD format" }),
+  scheduledDate: Joi.string()
+    .pattern(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .messages({ "string.pattern.base": "scheduledDate must be in YYYY-MM-DD format" }),
+  status: Joi.string().trim().max(25).optional(),
+  search: Joi.string().trim().max(50).allow("").optional(),
+});
