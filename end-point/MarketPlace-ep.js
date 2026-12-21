@@ -2061,6 +2061,29 @@ exports.updateCoupen = async (req, res) => {
   }
 };
 
+const resolveInvoiceDeliveryCharge = async (invoiceDetails) => {
+  if (invoiceDetails.deliveryMethod === "Pickup") return null;
+
+  if (invoiceDetails.ordType === "Subscription") {
+    return {
+      id: null,
+      city: invoiceDetails.city || null,
+      charge: Number(invoiceDetails.deliveryFee) || 0,
+    };
+  }
+
+  if (!invoiceDetails.city) return null;
+
+  if (
+    invoiceDetails.isCoupon === 1 &&
+    invoiceDetails.couponType === "Free Delivery"
+  ) {
+    return null;
+  }
+
+  return MarketPlaceDao.getDeliveryChargeByCityDAO(invoiceDetails.city);
+};
+
 exports.getInvoiceDetails = async (req, res) => {
   const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
   console.log("Request URL:", fullUrl);
@@ -2093,28 +2116,15 @@ exports.getInvoiceDetails = async (req, res) => {
       ]);
 
     let pickupCenterDetails = null;
-    let deliveryChargeDetails = null;
 
     if (invoiceDetails.deliveryMethod === "Pickup" && invoiceDetails.centerId) {
       pickupCenterDetails = await MarketPlaceDao.getPickupCenterDetailsDAO(
         invoiceDetails.centerId,
       );
-    } else if (
-      invoiceDetails.deliveryMethod !== "Pickup" &&
-      invoiceDetails.city
-    ) {
-      deliveryChargeDetails = await MarketPlaceDao.getDeliveryChargeByCityDAO(
-        invoiceDetails.city,
-      );
-
-      // Nullify delivery charge if order has a Free Delivery coupon
-      if (
-        invoiceDetails.isCoupon === 1 &&
-        invoiceDetails.couponType === "Free Delivery"
-      ) {
-        deliveryChargeDetails = null;
-      }
     }
+
+    const deliveryChargeDetails =
+      await resolveInvoiceDeliveryCharge(invoiceDetails);
 
     const packageDetailsPromises = familyPackItems.map((item) =>
       MarketPlaceDao.getPackageDetailsDAO(item.packageId),
@@ -2384,28 +2394,15 @@ exports.getPostInvoiceDetails = async (req, res) => {
       ]);
 
     let pickupCenterDetails = null;
-    let deliveryChargeDetails = null;
 
     if (invoiceDetails.deliveryMethod === "Pickup" && invoiceDetails.centerId) {
       pickupCenterDetails = await MarketPlaceDao.getPickupCenterDetailsDAO(
         invoiceDetails.centerId,
       );
-    } else if (
-      invoiceDetails.deliveryMethod !== "Pickup" &&
-      invoiceDetails.city
-    ) {
-      deliveryChargeDetails = await MarketPlaceDao.getDeliveryChargeByCityDAO(
-        invoiceDetails.city,
-      );
-
-      // Nullify delivery charge if order has a Free Delivery coupon
-      if (
-        invoiceDetails.isCoupon === 1 &&
-        invoiceDetails.couponType === "Free Delivery"
-      ) {
-        deliveryChargeDetails = null;
-      }
     }
+
+    const deliveryChargeDetails =
+      await resolveInvoiceDeliveryCharge(invoiceDetails);
 
     // Get package details for each family pack item
     const packageDetailsPromises = familyPackItems.map(
