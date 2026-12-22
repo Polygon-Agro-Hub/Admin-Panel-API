@@ -1474,7 +1474,7 @@ exports.getAllRetailOrderDetails = (
     let sql = `
       SELECT 
         o.id, po.id AS orderId, 
-        o.fullName AS customerName, 
+        TRIM(CONCAT_WS(' ', mu.firstName, mu.lastName)) AS customerName, 
         o.delivaryMethod AS method, 
         po.fullTotal AS amount,
         po.invNo, 
@@ -1511,7 +1511,8 @@ exports.getAllRetailOrderDetails = (
 
     if (searchItem) {
       const searchQuery = `%${searchItem.split("").join("%")}%`;
-      whereClause += " AND (po.invNo LIKE ? OR o.fullName LIKE ?)";
+      whereClause +=
+        " AND (po.invNo LIKE ? OR CONCAT_WS(' ', mu.firstName, mu.lastName) LIKE ?)";
       searchParams.push(searchQuery, searchQuery);
     }
 
@@ -2839,7 +2840,7 @@ exports.getAllWholesaleOrderDetails = (
       SELECT 
         o.id, 
         po.id AS orderId, 
-        o.fullName AS customerName, 
+        TRIM(CONCAT_WS(' ', mu.firstName, mu.lastName)) AS customerName, 
         o.delivaryMethod AS method, 
         po.fullTotal AS amount, 
         po.invNo, po.status,
@@ -2864,7 +2865,8 @@ exports.getAllWholesaleOrderDetails = (
 
     if (searchItem) {
       const searchQuery = `%${searchItem.split("").join("%")}%`;
-      whereClause += " AND (po.invNo LIKE ? OR o.fullName LIKE ?)";
+      whereClause +=
+        " AND (po.invNo LIKE ? OR CONCAT_WS(' ', mu.firstName, mu.lastName) LIKE ?)";
       searchParams.push(searchQuery, searchQuery);
     }
 

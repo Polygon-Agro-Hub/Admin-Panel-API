@@ -3052,106 +3052,104 @@ exports.getTransactionDocumentByIdDao = (id) => {
   });
 };
 
-exports.updateTransactionStatusDao = (data) => {
-  return new Promise((resolve, reject) => {
-    const { id, transStatus, rejectReason, updatedBy } = data;
+exports.updateTransactionStatusDao = async (data) => {
+  const { id, transStatus, rejectReason, updatedBy, actualAmount } = data;
+  const connection = await collectionofficer.promise().getConnection();
 
-    collectionofficer.getConnection((err, connection) => {
-      if (err) return reject(err);
+  try {
+    await connection.beginTransaction();
 
-      connection.beginTransaction((err) => {
-        if (err) {
-          connection.release();
-          return reject(err);
+    // Lock the row so two approvals can't both credit the wallet
+    const [rows] = await connection.query(
+      `
+        SELECT d.drvOrderMainId, d.transAmount, d.transStatus, dom.driverId
+        FROM driverordertransaction d
+        LEFT JOIN driverordermain dom ON dom.id = d.drvOrderMainId
+        WHERE d.id = ?
+        FOR UPDATE
+      `,
+      [id],
+    );
+
+    if (rows.length === 0) {
+      const error = new Error("Transaction not found");
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const { drvOrderMainId, transAmount, driverId } = rows[0];
+
+    if (rows[0].transStatus !== "To Review") {
+      const error = new Error("Transaction has already been reviewed");
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const isApproved = transStatus === "Approved";
+
+    await connection.query(
+      `
+        UPDATE driverordertransaction
+        SET
+            transStatus = ?,
+            actualAmount = ?,
+            rejectReason = ?,
+            updatedBy = ?,
+            updatedAt = NOW()
+        WHERE id = ?
+      `,
+      [
+        transStatus,
+        isApproved ? actualAmount : null,
+        transStatus === "Rejected" ? rejectReason : null,
+        updatedBy,
+        id,
+      ],
+    );
+
+    if (isApproved) {
+      // Balance = received - expected (in cents to avoid float drift).
+      // Positive is saved to the driver's wallet, negative is recorded as due.
+      const balance =
+        (Math.round(Number(actualAmount) * 100) -
+          Math.round(Number(transAmount || 0) * 100)) /
+        100;
+
+      if (balance !== 0) {
+        if (!driverId) {
+          const error = new Error("Driver not found for this transaction");
+          error.statusCode = 404;
+          throw error;
         }
 
-        const getSql = `
-          SELECT drvOrderMainId
-          FROM driverordertransaction
-          WHERE id = ?
-        `;
-
-        connection.query(getSql, [id], (err, result) => {
-          if (err) {
-            return connection.rollback(() => {
-              connection.release();
-              reject(err);
-            });
-          }
-
-          if (result.length === 0) {
-            return connection.rollback(() => {
-              connection.release();
-              reject(new Error("Transaction not found"));
-            });
-          }
-
-          const drvOrderMainId = result[0].drvOrderMainId;
-
-          const updateTransactionSql = `
-            UPDATE driverordertransaction
-            SET
-                transStatus = ?,
-                rejectReason = ?,
-                updatedBy = ?,
-                updatedAt = NOW()
+        await connection.query(
+          `
+            UPDATE collectionofficer
+            SET walletBalance = COALESCE(walletBalance, 0) + ?
             WHERE id = ?
-          `;
+          `,
+          [balance, driverId],
+        );
+      }
+    }
 
-          connection.query(
-            updateTransactionSql,
-            [
-              transStatus,
-              transStatus === "Rejected" ? rejectReason : null,
-              updatedBy,
-              id,
-            ],
-            (err) => {
-              if (err) {
-                return connection.rollback(() => {
-                  connection.release();
-                  reject(err);
-                });
-              }
+    await connection.query(
+      `
+        UPDATE driverordermain
+        SET isHandOver = ?
+        WHERE id = ?
+      `,
+      [isApproved ? 1 : 0, drvOrderMainId],
+    );
 
-              const isHandOver = transStatus === "Approved" ? 1 : 0;
-
-              const updateMainSql = `
-                  UPDATE driverordermain
-                  SET isHandOver = ?
-                  WHERE id = ?
-                `;
-
-              connection.query(
-                updateMainSql,
-                [isHandOver, drvOrderMainId],
-                (err) => {
-                  if (err) {
-                    return connection.rollback(() => {
-                      connection.release();
-                      reject(err);
-                    });
-                  }
-
-                  connection.commit((err) => {
-                    if (err) {
-                      return connection.rollback(() => {
-                        connection.release();
-                        reject(err);
-                      });
-                    }
-
-                    connection.release();
-                    resolve(true);
-                  });
-                },
-              );
-            },
-          );
-        });
-      });
-    });
-  });
+    await connection.commit();
+    return true;
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    connection.release();
+  }
 };
 
 exports.getTransactionOrdersDao = (id) => {
