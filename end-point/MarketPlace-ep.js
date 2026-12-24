@@ -295,8 +295,18 @@ exports.getAllCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    const { page, limit, category, status, types, searchText, usedStatus } =
-      await MarketPriceValidate.couponQuaryParamSchema.validateAsync(req.query);
+    const {
+      page,
+      limit,
+      category,
+      status,
+      types,
+      searchText,
+      usedStatus,
+      sellingStatus,
+    } = await MarketPriceValidate.couponQuaryParamSchema.validateAsync(
+      req.query,
+    );
 
     const offset = (page - 1) * limit;
 
@@ -308,6 +318,7 @@ exports.getAllCoupen = async (req, res) => {
       types,
       searchText,
       usedStatus,
+      sellingStatus,
     );
 
     res.json({ total, items });
@@ -2757,5 +2768,64 @@ exports.updateCoupenStatus = async (req, res) => {
     return res
       .status(500)
       .json({ error: "An error occurred while updating coupon status" });
+  }
+};
+
+exports.markCouponAsSold = async (req, res) => {
+  try {
+    const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+    console.log("Request URL:", fullUrl);
+    const { id } = await MarketPriceValidate.IdparamsSchema.validateAsync(
+      req.params,
+    );
+
+    const modifyBy = req.user?.userId;
+
+    const coupon = await MarketPlaceDao.getCouponByIdDao(id);
+
+    let message = "";
+    if (!coupon) {
+      message = "Voucher not found.";
+    } else if (Number(coupon.isSoild) === 1) {
+      message = "This voucher is already sold.";
+    } else if (coupon.status !== "Enabled") {
+      message = "Please enable the voucher before selling it.";
+    }
+
+    if (message) {
+      return res.status(201).json({
+        message: message,
+        status: false,
+      });
+    }
+
+    // Sets isSoild = 1, modifyBy and modifyAt
+    const result = await MarketPlaceDao.markCouponAsSoldDao(id, modifyBy);
+
+    if (result.affectedRows === 0) {
+      return res.json({
+        message: "voucher mark as sold unsuccessful",
+        result: result,
+        status: false,
+      });
+    }
+
+    res.status(201).json({
+      message: "voucher marked as sold successfully",
+      result: result,
+      status: true,
+    });
+  } catch (err) {
+    if (err.isJoi) {
+      return res
+        .status(400)
+        .json({ error: err.details[0].message, status: false });
+    }
+
+    console.error("Error executing query:", err);
+    return res.status(500).json({
+      error: "An error occurred while marking the voucher as sold",
+      status: false,
+    });
   }
 };
