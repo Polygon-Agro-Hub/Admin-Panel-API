@@ -374,7 +374,7 @@ exports.getAllCoupenDAO = (
     }
 
     // Used filter applies to single-use and selling vouchers
-    if (usedStatus && (["Giveaway" || category === "Selling"), "Selling"].includes(category)) {
+    if (usedStatus && ["Giveaway", "Selling"].includes(category)) {
       whereSql +=
         usedStatus === "Yes"
           ? " AND COALESCE(c.usedCount, 0) >= 1 "
