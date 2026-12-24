@@ -3221,7 +3221,7 @@ exports.getRecurringPlanOrdersDao = async (orderId, filters = {}) => {
         po.createdAt
       FROM collection_officer.processorders po
       WHERE ${where.join(" AND ")}
-      ORDER BY po.invNo ASC, po.id ASC
+      ORDER BY po.sheduleDate DESC, po.invNo DESC, po.id DESC
     `,
     params
   );
