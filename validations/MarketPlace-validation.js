@@ -70,6 +70,7 @@ exports.couponQuaryParamSchema = Joi.object({
   usedStatus: Joi.string().valid("Yes", "No").optional(),
   types: Joi.string().optional(),
   searchText: Joi.string().optional(),
+  sellingStatus: Joi.string().valid("Sold", "Not Sold").allow("").optional(),
 });
 
 exports.deleteCoupenSchema = Joi.object({

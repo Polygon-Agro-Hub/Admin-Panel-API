@@ -357,84 +357,76 @@ exports.getAllCoupenDAO = (
   types,
   searchText,
   usedStatus,
+  sellingStatus,
 ) => {
   return new Promise((resolve, reject) => {
-    let countParms = [category];
-    let dataParms = [category];
+    let whereSql = " WHERE c.category = ? ";
+    const params = [category];
 
-    let countSql = `
-      SELECT COUNT(*) AS total
-      FROM coupon c
-      WHERE c.category = ?
-    `;
+    if (status) {
+      whereSql += " AND c.status = ? ";
+      params.push(status);
+    }
 
-    let dataSql = `
+    if (searchText) {
+      whereSql += " AND c.code LIKE ? ";
+      params.push(`%${searchText}%`);
+    }
+
+    // Used filter applies to giveaway and selling vouchers
+    if (usedStatus && ["Giveaway", "Selling"].includes(category)) {
+      whereSql +=
+        usedStatus === "Yes"
+          ? " AND COALESCE(c.usedCount, 0) >= 1 "
+          : " AND COALESCE(c.usedCount, 0) = 0 ";
+    }
+
+    // Selling filter only applies to selling vouchers
+    if (sellingStatus && category === "Selling") {
+      whereSql +=
+        sellingStatus === "Sold"
+          ? " AND c.isSoild = 1 "
+          : " AND COALESCE(c.isSoild, 0) = 0 ";
+    }
+
+    // Type filter only applies to promos
+    if (types && category === "Promos") {
+      whereSql += " AND c.type = ? ";
+      params.push(types);
+    }
+
+    const countSql = `SELECT COUNT(*) AS total FROM coupon c ${whereSql}`;
+
+    const dataSql = `
       SELECT
         c.*,
         c.modifyAt AS modifiedAt,
         au.userName AS modifiedBy
       FROM coupon c
       LEFT JOIN agro_world_admin.adminusers au ON c.modifyBy = au.id
-      WHERE c.category = ?
-    `;
-
-    if (status) {
-      countSql += " AND c.status = ? ";
-      dataSql += " AND c.status = ? ";
-      countParms.push(status);
-      dataParms.push(status);
-    }
-
-    if (searchText) {
-      countSql += " AND c.code LIKE ? ";
-      dataSql += " AND c.code LIKE ? ";
-      const searchPattern = `%${searchText}%`;
-      countParms.push(searchPattern);
-      dataParms.push(searchPattern);
-    }
-
-    // Used filter only applies to giveaway vouchers (used = usedCount >= 1)
-    if (usedStatus && category === "Giveaway") {
-      const usedCondition =
-        usedStatus === "Yes"
-          ? " AND COALESCE(c.usedCount, 0) >= 1 "
-          : " AND COALESCE(c.usedCount, 0) = 0 ";
-      countSql += usedCondition;
-      dataSql += usedCondition;
-    }
-
-    // Type filter only applies to promos
-    if (types && category === "Promos") {
-      countSql += " AND c.type = ? ";
-      dataSql += " AND c.type = ? ";
-      countParms.push(types);
-      dataParms.push(types);
-    }
-
-    dataSql += `
+      ${whereSql}
       ORDER BY c.createdAt DESC, c.id DESC
       LIMIT ? OFFSET ?
     `;
-    dataParms.push(limit);
-    dataParms.push(offset);
 
-    collectionofficer.query(countSql, countParms, (countErr, countResults) => {
+    collectionofficer.query(countSql, params, (countErr, countResults) => {
       if (countErr) {
         console.log(countErr);
         return reject(countErr);
       }
 
-      collectionofficer.query(dataSql, dataParms, (dataErr, dataResults) => {
-        if (dataErr) {
-          console.log(dataErr);
-          return reject(dataErr);
-        }
+      collectionofficer.query(
+        dataSql,
+        [...params, limit, offset],
+        (dataErr, dataResults) => {
+          if (dataErr) {
+            console.log(dataErr);
+            return reject(dataErr);
+          }
 
-        resolve({
-          total: countResults[0].total,
-          items: dataResults,
-        });
-      });
+          resolve({ total: countResults[0].total, items: dataResults });
+        },
+      );
     });
   });
 };
