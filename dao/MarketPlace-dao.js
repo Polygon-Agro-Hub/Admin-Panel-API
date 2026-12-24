@@ -3982,3 +3982,29 @@ exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
     });
   });
 };
+
+exports.getCouponByIdDao = (id) => {
+  return new Promise((resolve, reject) => {
+    const sql = `SELECT id, code, status, isSoild FROM coupon WHERE id = ?`;
+
+    collectionofficer.query(sql, [id], (err, results) => {
+      if (err) return reject(err);
+      resolve(results[0]);
+    });
+  });
+};
+
+exports.markCouponAsSoldDao = (id, modifyBy) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+      UPDATE coupon
+      SET isSoild = 1, modifyBy = ?, modifyAt = NOW()
+      WHERE id = ? AND isSoild = 0 AND status = 'Enabled'
+    `;
+
+    collectionofficer.query(sql, [modifyBy, id], (err, result) => {
+      if (err) return reject(err);
+      resolve(result);
+    });
+  });
+};
