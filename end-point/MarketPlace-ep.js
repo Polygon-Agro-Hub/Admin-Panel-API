@@ -177,9 +177,9 @@ exports.createCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    // Voucher / Giveaway Voucher flow
+    // Voucher / Giveaway Voucher / Selling Voucher flow
     const category = String(req.body.category || "").toLowerCase();
-    if (category === "voucher" || category === "giveaway") {
+    if (category === "voucher" || category === "giveaway" || category === "selling") {
       return await createVoucher(req, res);
     }
 
@@ -242,9 +242,13 @@ const createVoucher = async (req, res) => {
   // frontend label -> DB enum value
   voucher.applicatedTo = APPLICATED_TO_MAP[voucher.applicatedTo];
 
-  // Giveaway vouchers are single-use: always 1 order per voucher
-  voucher.isGiveaway = String(voucher.category).toLowerCase() === "giveaway";
-  if (voucher.isGiveaway) voucher.allowCount = 1;
+  // request category -> DB enum value
+  voucher.dbCategory =
+    { Voucher: "Vouchers", Giveaway: "Giveaway", Selling: "Selling" }[voucher.category];
+
+  // Giveaway and Selling vouchers are single-use: always 1 order per voucher
+  voucher.isSingleUse = voucher.dbCategory !== "Vouchers";
+  if (voucher.isSingleUse) voucher.allowCount = 1;
 
   const initialCodeExists =
     await MarketPlaceDao.checkVoucherInitialCodeExistsDAO(voucher.initialCode);

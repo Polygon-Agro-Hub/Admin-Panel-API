@@ -298,7 +298,7 @@ exports.checkVoucherInitialCodeExistsDAO = (initialCode) => {
     const sql = `
       SELECT id
       FROM coupon
-      WHERE category IN ('Vouchers', 'Giveaway') AND code REGEXP ?
+      WHERE category IN ('Vouchers', 'Giveaway', 'Selling') AND code REGEXP ?
       LIMIT 1
     `;
     collectionofficer.query(sql, [`^${initialCode}[0-9]{5}$`], (err, results) => {
@@ -328,7 +328,7 @@ exports.createVoucherDAO = (voucher, codes, modifyBy) => {
     `;
     const rows = codes.map((code) => [
       code,
-      voucher.isGiveaway ? "Giveaway" : "Vouchers",
+      voucher.dbCategory,
       "Fixed Amount",
       null,
       voucher.status,
@@ -393,8 +393,8 @@ exports.getAllCoupenDAO = (
       dataParms.push(searchPattern);
     }
 
-    // Used filter only applies to giveaway vouchers (used = usedCount >= 1)
-    if (usedStatus && category === "Giveaway") {
+    // Used filter only applies to single-use vouchers (used = usedCount >= 1)
+    if (usedStatus && (category === "Giveaway" || category === "Selling")) {
       const usedCondition =
         usedStatus === "Yes"
           ? " AND COALESCE(c.usedCount, 0) >= 1 "
@@ -3970,7 +3970,7 @@ exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
       UPDATE coupon
       SET status = ?, modifyBy = ?, modifyAt = NOW()
       WHERE id = ? AND status != 'Finished'
-        AND NOT (category = 'Giveaway' AND COALESCE(usedCount, 0) >= 1)
+        AND NOT (category IN ('Giveaway', 'Selling') AND COALESCE(usedCount, 0) >= 1)
     `;
 
     collectionofficer.query(sql, [status, modifyBy, id], (err, results) => {
