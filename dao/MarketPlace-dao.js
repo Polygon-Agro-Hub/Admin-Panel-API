@@ -890,7 +890,8 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
         MP.startDate,
         MP.endDate,
         DP.defineDate,
-        AU.userName AS adminUser
+        AU.userName AS adminUser,
+        COALESCE(PA.addonCount, 0) AS addonCount
       FROM marketplacepackages MP
       LEFT JOIN (
         -- Get latest modification per package
@@ -903,6 +904,12 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
         ) latest ON latest.packageId = d1.packageId AND latest.latestDate = d1.createdAt
       ) DP ON DP.packageId = MP.id
       LEFT JOIN agro_world_admin.adminusers AU ON AU.id = DP.adminId
+      LEFT JOIN (
+        -- Addon count per main package
+        SELECT mainId, COUNT(*) AS addonCount
+        FROM packageaddon
+        GROUP BY mainId
+      ) PA ON PA.mainId = MP.id
       WHERE MP.isValid = 1
     `;
 
@@ -945,6 +952,7 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
           packageType,
           startDate,
           endDate,
+          addonCount,
         } = pkg;
 
         if (!groupedData[status]) {
@@ -966,6 +974,7 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
           packageType,
           startDate,
           endDate,
+          addonCount,
         });
       });
 
@@ -4154,6 +4163,47 @@ exports.markCouponAsSoldDao = (id, modifyBy) => {
     collectionofficer.query(sql, [modifyBy, id], (err, result) => {
       if (err) return reject(err);
       resolve(result);
+    });
+  });
+};
+
+exports.getAddonPackagesByPackageIdDAO = (packageId) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+      SELECT
+        MP.id,
+        MP.displayName,
+        MP.image,
+        MP.description,
+        MP.status,
+        MP.packageType,
+        MP.useOfPack,
+        MP.startDate,
+        MP.endDate,
+        MP.packageFee AS total,
+        MP.created_at AS createdAt,
+        DP.defineDate,
+        AU.userName AS adminUser
+      FROM packageaddon PA
+      INNER JOIN marketplacepackages MP ON MP.id = PA.subId
+      LEFT JOIN (
+        -- Latest definition per package
+        SELECT d1.packageId, d1.createdAt AS defineDate, d1.adminId
+        FROM definepackage d1
+        INNER JOIN (
+          SELECT packageId, MAX(createdAt) AS latestDate
+          FROM definepackage
+          GROUP BY packageId
+        ) latest ON latest.packageId = d1.packageId AND latest.latestDate = d1.createdAt
+      ) DP ON DP.packageId = MP.id
+      LEFT JOIN agro_world_admin.adminusers AU ON AU.id = DP.adminId
+      WHERE PA.mainId = ? AND MP.isValid = 1
+      ORDER BY MP.status ASC, MP.displayName ASC
+    `;
+
+    collectionofficer.query(sql, [packageId], (err, results) => {
+      if (err) return reject(err);
+      resolve(results);
     });
   });
 };

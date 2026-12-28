@@ -377,4 +377,10 @@ router.patch(
 
 router.patch("/mark-coupon-sold/:id", authMiddleware, marketPlaceEp.markCouponAsSold);
 
+router.get(
+  "/get-addon-packages/:id",
+  authMiddleware,
+  marketPlaceEp.getAddonPackagesByPackageId
+);
+
 module.exports = router;
