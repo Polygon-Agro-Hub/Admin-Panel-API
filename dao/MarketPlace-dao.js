@@ -511,10 +511,11 @@ exports.getAllProductCropCatogoryDAO = () => {
   });
 };
 
-exports.creatPackageDAO = async (data, profileImageUrl) => {
-  return new Promise((resolve, reject) => {
+// Builds the marketplacepackages INSERT (used by create and edit).
+// status: override the default status (create: Main -> Disabled, Add-on -> Enabled)
+const buildPackageInsert = (data, profileImageUrl, status = null) => {
     const sql =
-      "INSERT INTO marketplacepackages (displayName, status, packageFee, quarterlyPrice, halfYearPrice, annualPrice, productPrice, packingFee, serviceFee, profit, image, description, packageType, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+      "INSERT INTO marketplacepackages (displayName, status, packageFee, quarterlyPrice, halfYearPrice, annualPrice, productPrice, packingFee, serviceFee, profit, image, description, packageType, useOfPack, isValid, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     // Convert ISO datetime strings to MySQL-compatible 'YYYY-MM-DD' format
     const formatDate = (value) => {
@@ -556,7 +557,8 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
 
     const values = [
       data.displayName,
-      'Disabled', // status always defaults to Disabled on creation
+      // Created: Main packages start Disabled, add-on packages are Enabled right away
+      status || (data.useOfPack === "Add-on" ? "Enabled" : "Disabled"),
       data.packagePrice ?? null, // Single Package Price -> packageFee
       tierPrice(data.quarterlyPrice), // 3 Months  -> quarterlyPrice
       tierPrice(data.halfYearPrice),  // 6 Months  -> halfYearPrice
@@ -568,9 +570,18 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
       profileImageUrl,
       data.description,
       data.packageType,
+      data.useOfPack === "Add-on" ? "Add-on" : "Main", // useOfPack
+      1, // isValid
       formatDate(data.startDate),
       formatDate(data.endDate),
     ];
+
+    return { sql, values };
+};
+
+exports.creatPackageDAO = async (data, profileImageUrl) => {
+  return new Promise((resolve, reject) => {
+    const { sql, values } = buildPackageInsert(data, profileImageUrl);
 
     collectionofficer.query(sql, values, (err, results) => {
       if (err) {
@@ -581,6 +592,140 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
       }
     });
   });
+};
+
+/**
+ * Edit = create a new package row and invalidate the old one, in ONE transaction:
+ *  1. read the old row's useOfPack (the DB value, not the client's)
+ *  2. insert the new marketplacepackages row: Enabled, isValid = 1
+ *     (Add-on: Recurring, single price)
+ *  3. old row -> isValid = 0, status = 'Disabled'
+ *  4. insert the package items for the new row
+ *  5. copy packageaddon links to the new id:
+ *     - Main:   (oldMain, addon) -> (newMain, addon) for add-ons with isValid = 1
+ *     - Add-on: (main, oldAddon) -> (main, newAddon) for mains with isValid = 1
+ * Returns the new package id, or null when the old package doesn't exist.
+ */
+exports.editPackageTxDAO = async (oldId, data, profileImageUrl, items) => {
+  const connection = await collectionofficer.promise().getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [oldRows] = await connection.query(
+      "SELECT id, useOfPack, packageType FROM marketplacepackages WHERE id = ? FOR UPDATE",
+      [oldId]
+    );
+    if (oldRows.length === 0) {
+      await connection.rollback();
+      return null;
+    }
+
+    const isAddon = oldRows[0].useOfPack === "Add-on";
+    // Package type can't be changed on edit: always keep the stored one
+    const pkg = {
+      ...data,
+      useOfPack: isAddon ? "Add-on" : "Main",
+      packageType: oldRows[0].packageType || data.packageType,
+    };
+    if (isAddon) {
+      pkg.packageType = "Recurring";
+      pkg.endDate = null;
+      pkg.quarterlyPrice = null;
+      pkg.halfYearPrice = null;
+      pkg.annualPrice = null;
+    }
+
+    // Edited packages (Main and Add-on) are always Enabled with isValid = 1
+    const { sql, values } = buildPackageInsert(pkg, profileImageUrl, "Enabled");
+    const [insertResult] = await connection.query(sql, values);
+    const newId = insertResult.insertId;
+
+    await connection.query(
+      "UPDATE marketplacepackages SET isValid = 0, status = 'Disabled' WHERE id = ?",
+      [oldId]
+    );
+
+    for (const item of items) {
+      await connection.query(
+        "INSERT INTO packagedetails (packageId, productTypeId, qty) VALUES (?, ?, ?)",
+        [newId, item.productTypeId, item.qty]
+      );
+    }
+
+    if (isAddon) {
+      await connection.query(
+        `
+          INSERT INTO packageaddon (mainId, subId)
+          SELECT DISTINCT pa.mainId, ?
+          FROM packageaddon pa
+          JOIN marketplacepackages m ON m.id = pa.mainId
+          WHERE pa.subId = ? AND m.isValid = 1
+        `,
+        [newId, oldId]
+      );
+    } else {
+      await connection.query(
+        `
+          INSERT INTO packageaddon (mainId, subId)
+          SELECT DISTINCT ?, pa.subId
+          FROM packageaddon pa
+          JOIN marketplacepackages s ON s.id = pa.subId
+          WHERE pa.mainId = ? AND s.isValid = 1
+        `,
+        [newId, oldId]
+      );
+    }
+
+    await connection.commit();
+    return newId;
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    connection.release();
+  }
+};
+
+// Main packages an add-on can be attached to:
+// Main + Recurring + Enabled + valid.
+exports.getRelatedMainPackagesDAO = async () => {
+  const [rows] = await collectionofficer.promise().query(
+    `
+      SELECT id, TRIM(displayName) AS displayName
+      FROM marketplacepackages
+      WHERE useOfPack = 'Main'
+        AND packageType = 'Recurring'
+        AND status = 'Enabled'
+        AND isValid = 1
+      ORDER BY displayName
+    `
+  );
+  return rows;
+};
+
+exports.isRelatedMainPackageDAO = async (id) => {
+  const [rows] = await collectionofficer.promise().query(
+    `
+      SELECT id
+      FROM marketplacepackages
+      WHERE id = ?
+        AND useOfPack = 'Main'
+        AND packageType = 'Recurring'
+        AND status = 'Enabled'
+        AND isValid = 1
+      LIMIT 1
+    `,
+    [id]
+  );
+  return rows.length > 0;
+};
+
+exports.createPackageAddonDAO = async (mainId, subId) => {
+  const [result] = await collectionofficer.promise().query(
+    "INSERT INTO packageaddon (mainId, subId) VALUES (?, ?)",
+    [mainId, subId]
+  );
+  return result.insertId;
 };
 
 exports.creatPackageDetailsDAO = async (data, packageId) => {
@@ -902,8 +1047,20 @@ exports.getMarketplacePackageByIdDAO = async (id) => {
         mpp.id, mpp.displayName, mpp.image, mpp.status, mpp.description, 
         mpp.packageType, mpp.startDate, mpp.endDate,
         mpp.packageFee, mpp.quarterlyPrice, mpp.halfYearPrice, mpp.annualPrice,
-        mpp.productPrice, mpp.packingFee, mpp.serviceFee
+        mpp.productPrice, mpp.packingFee, mpp.serviceFee,
+        mpp.useOfPack,
+        rm.id AS relatedMainId,
+        TRIM(rm.displayName) AS relatedMainName
       FROM collection_officer.marketplacepackages mpp
+      -- Add-on only: its latest linked main package that is still valid
+      LEFT JOIN collection_officer.marketplacepackages rm ON rm.id = (
+        SELECT pa.mainId
+        FROM collection_officer.packageaddon pa
+        JOIN collection_officer.marketplacepackages m ON m.id = pa.mainId
+        WHERE pa.subId = mpp.id AND m.isValid = 1
+        ORDER BY pa.id DESC
+        LIMIT 1
+      )
       WHERE mpp.id = ?;
     `;
 

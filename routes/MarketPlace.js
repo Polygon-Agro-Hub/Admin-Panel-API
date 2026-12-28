@@ -61,6 +61,12 @@ router.get(
   marketPlaceEp.getAllProductCropCatogory
 );
 
+router.get(
+  "/get-related-main-packages",
+  authMiddleware,
+  marketPlaceEp.getRelatedMainPackages
+);
+
 router.post(
   "/add-package",
   authMiddleware,
