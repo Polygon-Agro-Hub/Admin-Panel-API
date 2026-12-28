@@ -4024,16 +4024,22 @@ exports.getAddonPackagesByPackageIdDAO = (packageId) => {
         MP.startDate,
         MP.endDate,
         MP.packageFee AS total,
-        MP.quarterlyPrice,
-        MP.halfYearPrice,
-        MP.annualPrice,
-        MP.productPrice,
-        MP.packingFee,
-        MP.serviceFee,
-        MP.profit,
-        MP.created_at AS createdAt
+        MP.created_at AS createdAt,
+        DP.defineDate,
+        AU.userName AS adminUser
       FROM packageaddon PA
       INNER JOIN marketplacepackages MP ON MP.id = PA.subId
+      LEFT JOIN (
+        -- Latest definition per package
+        SELECT d1.packageId, d1.createdAt AS defineDate, d1.adminId
+        FROM definepackage d1
+        INNER JOIN (
+          SELECT packageId, MAX(createdAt) AS latestDate
+          FROM definepackage
+          GROUP BY packageId
+        ) latest ON latest.packageId = d1.packageId AND latest.latestDate = d1.createdAt
+      ) DP ON DP.packageId = MP.id
+      LEFT JOIN agro_world_admin.adminusers AU ON AU.id = DP.adminId
       WHERE PA.mainId = ? AND MP.isValid = 1
       ORDER BY MP.status ASC, MP.displayName ASC
     `;
