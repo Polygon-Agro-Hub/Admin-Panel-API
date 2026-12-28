@@ -369,4 +369,6 @@ router.patch(
   marketPlaceEp.updateCoupenStatus,
 );
 
+router.patch("/mark-coupon-sold/:id", authMiddleware, marketPlaceEp.markCouponAsSold);
+
 module.exports = router;

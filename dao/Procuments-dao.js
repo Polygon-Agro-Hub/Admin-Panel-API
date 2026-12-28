@@ -3044,6 +3044,13 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
     params.push(packageId);
   }
 
+  // Subscriptions: latest scheduled recent order first (plans without one go last).
+  // Recurring: newest plan first.
+  const orderBy =
+    kind === "Subscription"
+      ? "rp.sheduleDate IS NULL, rp.sheduleDate DESC, o.createdAt DESC, o.id DESC"
+      : "o.createdAt DESC, o.id DESC";
+
   const [rows] = await db.query(
     `
       SELECT
@@ -3058,6 +3065,7 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
         os.grpStatus AS status,
         rp.invNo AS recentInvNo,
         rp.status AS recentStatus,
+        DATE_FORMAT(rp.sheduleDate, '%Y-%m-%d') AS recentSheduleDate,
         (
           SELECT GROUP_CONCAT(DISTINCT mp.displayName ORDER BY mp.displayName SEPARATOR '||')
           FROM collection_officer.processorders p2
@@ -3078,7 +3086,7 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
         LIMIT 1
       )
       WHERE ${where.join(" AND ")}
-      ORDER BY o.createdAt DESC, o.id DESC
+      ORDER BY ${orderBy}
     `,
     params
   );
