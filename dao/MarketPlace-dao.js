@@ -745,7 +745,8 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
         MP.startDate,
         MP.endDate,
         DP.defineDate,
-        AU.userName AS adminUser
+        AU.userName AS adminUser,
+        COALESCE(PA.addonCount, 0) AS addonCount
       FROM marketplacepackages MP
       LEFT JOIN (
         -- Get latest modification per package
@@ -758,6 +759,12 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
         ) latest ON latest.packageId = d1.packageId AND latest.latestDate = d1.createdAt
       ) DP ON DP.packageId = MP.id
       LEFT JOIN agro_world_admin.adminusers AU ON AU.id = DP.adminId
+      LEFT JOIN (
+        -- Addon count per main package
+        SELECT mainId, COUNT(*) AS addonCount
+        FROM packageaddon
+        GROUP BY mainId
+      ) PA ON PA.mainId = MP.id
       WHERE MP.isValid = 1
     `;
 
@@ -800,6 +807,7 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
           packageType,
           startDate,
           endDate,
+          addonCount,
         } = pkg;
 
         if (!groupedData[status]) {
@@ -821,6 +829,7 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
           packageType,
           startDate,
           endDate,
+          addonCount,
         });
       });
 
