@@ -2829,3 +2829,36 @@ exports.markCouponAsSold = async (req, res) => {
     });
   }
 };
+
+exports.getAddonPackagesByPackageId = async (req, res) => {
+  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+  console.log("Request URL:", fullUrl);
+
+  try {
+    const { id } =
+      await MarketPriceValidate.getAddonPackagesSchema.validateAsync(req.params);
+
+    const addons = await MarketPlaceDao.getAddonPackagesByPackageIdDAO(id);
+
+    return res.status(200).json({
+      success: true,
+      message: "Addon packages retrieved successfully",
+      data: addons,
+    });
+  } catch (error) {
+    if (error.isJoi) {
+      return res.status(400).json({
+        success: false,
+        error: error.details[0].message,
+      });
+    }
+
+    console.error("Error fetching addon packages:", error);
+    return res.status(500).json({
+      success: false,
+      error: "An error occurred while fetching addon packages",
+      details:
+        process.env.NODE_ENV === "development" ? error.message : undefined,
+    });
+  }
+};

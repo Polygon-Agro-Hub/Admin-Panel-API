@@ -4009,3 +4009,38 @@ exports.markCouponAsSoldDao = (id, modifyBy) => {
     });
   });
 };
+
+exports.getAddonPackagesByPackageIdDAO = (packageId) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+      SELECT
+        MP.id,
+        MP.displayName,
+        MP.image,
+        MP.description,
+        MP.status,
+        MP.packageType,
+        MP.useOfPack,
+        MP.startDate,
+        MP.endDate,
+        MP.packageFee AS total,
+        MP.quarterlyPrice,
+        MP.halfYearPrice,
+        MP.annualPrice,
+        MP.productPrice,
+        MP.packingFee,
+        MP.serviceFee,
+        MP.profit,
+        MP.created_at AS createdAt
+      FROM packageaddon PA
+      INNER JOIN marketplacepackages MP ON MP.id = PA.subId
+      WHERE PA.mainId = ? AND MP.isValid = 1
+      ORDER BY MP.status ASC, MP.displayName ASC
+    `;
+
+    collectionofficer.query(sql, [packageId], (err, results) => {
+      if (err) return reject(err);
+      resolve(results);
+    });
+  });
+};
