@@ -2727,18 +2727,18 @@ exports.getFamilyPackItemsDAO = (orderId) => {
         mp.packingFee,
         mp.serviceFee,
         op.reviewValue,
-        COALESCE(
-          (
-            SELECT os1.packPrice
-            FROM processorders p1
-            JOIN orders o1             ON o1.id = p1.orderId
-            JOIN ordersubcriptions os1 ON os1.orderId = o1.id
-            WHERE p1.id = op.orderId
-            ORDER BY os1.id DESC
-            LIMIT 1
-          ),
-          mp.packageFee
-        ) * op.qty AS amount
+        IF(mp.useOfPack = 'Add-on', mp.packageFee, COALESCE(
+                (
+                    SELECT os1.packPrice
+                    FROM processorders p1
+                    JOIN orders o1          ON o1.id = p1.orderId
+                    JOIN ordersubcriptions os1 ON os1.orderId = o1.id
+                    WHERE p1.id = op.orderId
+                    ORDER BY os1.id DESC
+                    LIMIT 1
+                ),
+                mp.packageFee
+            )) * op.qty AS amount
       FROM orderpackage op
       JOIN marketplacepackages mp ON op.packageId = mp.id
       WHERE op.orderId = ?
