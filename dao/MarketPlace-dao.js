@@ -884,11 +884,14 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
       SELECT
         MP.id,
         MP.displayName,
-        (MP.packageFee) AS total,
+        MP.image,
+        MP.description,
+        MP.packageFee AS total,
         MP.status,
         MP.packageType,
         MP.startDate,
         MP.endDate,
+        MP.created_at,
         DP.defineDate,
         AU.userName AS adminUser,
         COALESCE(PA.addonCount, 0) AS addonCount
@@ -905,30 +908,27 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
       ) DP ON DP.packageId = MP.id
       LEFT JOIN agro_world_admin.adminusers AU ON AU.id = DP.adminId
       LEFT JOIN (
-        -- Addon count per main package
-        SELECT mainId, COUNT(*) AS addonCount
-        FROM packageaddon
-        GROUP BY mainId
+        -- Count only valid addons per main package
+        SELECT P.mainId, COUNT(*) AS addonCount
+        FROM packageaddon P
+        INNER JOIN marketplacepackages AP
+          ON AP.id = P.subId
+          AND AP.isValid = 1
+        GROUP BY P.mainId
       ) PA ON PA.mainId = MP.id
       WHERE MP.isValid = 1
         AND MP.useOfPack = 'Main'
     `;
 
-    const whereConditions = [];
-
     if (searchText) {
-      whereConditions.push(`MP.displayName LIKE ?`);
+      sql += ` AND MP.displayName LIKE ?`;
       sqlParams.push(`%${searchText}%`);
     }
 
     // Packages whose latest definition was made on the given day
     if (date) {
-      whereConditions.push(`DATE(DP.defineDate) = ?`);
+      sql += ` AND DATE(DP.defineDate) = ?`;
       sqlParams.push(date);
-    }
-
-    if (whereConditions.length > 0) {
-      sql += ` AND ` + whereConditions.join(" AND ");
     }
 
     sql += ` ORDER BY MP.status ASC, MP.displayName ASC`;
@@ -937,45 +937,14 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
       if (err) return reject(err);
 
       const groupedData = {};
-      results.forEach((pkg) => {
-        const {
-          status,
-          id,
-          displayName,
-          image,
-          description,
-          total,
-          discount,
-          subtotal,
-          defineDate,
-          adminUser,
-          created_at,
-          packageType,
-          startDate,
-          endDate,
-          addonCount,
-        } = pkg;
-
-        if (!groupedData[status]) {
-          groupedData[status] = { status, packages: [] };
+      results.forEach(({ created_at, ...pkg }) => {
+        if (!groupedData[pkg.status]) {
+          groupedData[pkg.status] = { status: pkg.status, packages: [] };
         }
 
-        groupedData[status].packages.push({
-          id,
-          displayName,
-          image,
-          description,
-          total,
-          status,
-          discount,
-          subtotal,
-          defineDate,
-          adminUser,
+        groupedData[pkg.status].packages.push({
+          ...pkg,
           createdAt: created_at,
-          packageType,
-          startDate,
-          endDate,
-          addonCount,
         });
       });
 
