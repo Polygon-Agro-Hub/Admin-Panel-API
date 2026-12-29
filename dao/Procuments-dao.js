@@ -3044,12 +3044,8 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
     params.push(packageId);
   }
 
-  // Subscriptions: latest scheduled recent order first (plans without one go last).
-  // Recurring: newest plan first.
-  const orderBy =
-    kind === "Subscription"
-      ? "rp.sheduleDate IS NULL, rp.sheduleDate DESC, o.createdAt DESC, o.id DESC"
-      : "o.createdAt DESC, o.id DESC";
+  // Recurring and Subscription: newest order first (orders.createdAt)
+  const orderBy = "o.createdAt DESC, o.id DESC";
 
   const [rows] = await db.query(
     `
