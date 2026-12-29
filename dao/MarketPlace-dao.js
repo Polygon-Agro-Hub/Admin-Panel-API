@@ -911,6 +911,7 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
         GROUP BY mainId
       ) PA ON PA.mainId = MP.id
       WHERE MP.isValid = 1
+        AND MP.useOfPack = 'Main'
     `;
 
     const whereConditions = [];
