@@ -177,9 +177,9 @@ exports.createCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    // Voucher / Giveaway Voucher flow
+    // Voucher / Giveaway Voucher / Selling Voucher flow
     const category = String(req.body.category || "").toLowerCase();
-    if (category === "voucher" || category === "giveaway") {
+    if (category === "voucher" || category === "giveaway" || category === "selling") {
       return await createVoucher(req, res);
     }
 
@@ -242,9 +242,13 @@ const createVoucher = async (req, res) => {
   // frontend label -> DB enum value
   voucher.applicatedTo = APPLICATED_TO_MAP[voucher.applicatedTo];
 
-  // Giveaway vouchers are single-use: always 1 order per voucher
-  voucher.isGiveaway = String(voucher.category).toLowerCase() === "giveaway";
-  if (voucher.isGiveaway) voucher.allowCount = 1;
+  // request category -> DB enum value
+  voucher.dbCategory =
+    { Voucher: "Vouchers", Giveaway: "Giveaway", Selling: "Selling" }[voucher.category];
+
+  // Giveaway and Selling vouchers are single-use: always 1 order per voucher
+  voucher.isSingleUse = voucher.dbCategory !== "Vouchers";
+  if (voucher.isSingleUse) voucher.allowCount = 1;
 
   const initialCodeExists =
     await MarketPlaceDao.checkVoucherInitialCodeExistsDAO(voucher.initialCode);
@@ -291,8 +295,18 @@ exports.getAllCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    const { page, limit, category, status, types, searchText, usedStatus } =
-      await MarketPriceValidate.couponQuaryParamSchema.validateAsync(req.query);
+    const {
+      page,
+      limit,
+      category,
+      status,
+      types,
+      searchText,
+      usedStatus,
+      sellingStatus,
+    } = await MarketPriceValidate.couponQuaryParamSchema.validateAsync(
+      req.query,
+    );
 
     const offset = (page - 1) * limit;
 
@@ -304,6 +318,7 @@ exports.getAllCoupen = async (req, res) => {
       types,
       searchText,
       usedStatus,
+      sellingStatus,
     );
 
     res.json({ total, items });
@@ -2061,6 +2076,29 @@ exports.updateCoupen = async (req, res) => {
   }
 };
 
+const resolveInvoiceDeliveryCharge = async (invoiceDetails) => {
+  if (invoiceDetails.deliveryMethod === "Pickup") return null;
+
+  if (invoiceDetails.ordType === "Subscription") {
+    return {
+      id: null,
+      city: invoiceDetails.city || null,
+      charge: Number(invoiceDetails.deliveryFee) || 0,
+    };
+  }
+
+  if (!invoiceDetails.city) return null;
+
+  if (
+    invoiceDetails.isCoupon === 1 &&
+    invoiceDetails.couponType === "Free Delivery"
+  ) {
+    return null;
+  }
+
+  return MarketPlaceDao.getDeliveryChargeByCityDAO(invoiceDetails.city);
+};
+
 exports.getInvoiceDetails = async (req, res) => {
   const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
   console.log("Request URL:", fullUrl);
@@ -2093,28 +2131,15 @@ exports.getInvoiceDetails = async (req, res) => {
       ]);
 
     let pickupCenterDetails = null;
-    let deliveryChargeDetails = null;
 
     if (invoiceDetails.deliveryMethod === "Pickup" && invoiceDetails.centerId) {
       pickupCenterDetails = await MarketPlaceDao.getPickupCenterDetailsDAO(
         invoiceDetails.centerId,
       );
-    } else if (
-      invoiceDetails.deliveryMethod !== "Pickup" &&
-      invoiceDetails.city
-    ) {
-      deliveryChargeDetails = await MarketPlaceDao.getDeliveryChargeByCityDAO(
-        invoiceDetails.city,
-      );
-
-      // Nullify delivery charge if order has a Free Delivery coupon
-      if (
-        invoiceDetails.isCoupon === 1 &&
-        invoiceDetails.couponType === "Free Delivery"
-      ) {
-        deliveryChargeDetails = null;
-      }
     }
+
+    const deliveryChargeDetails =
+      await resolveInvoiceDeliveryCharge(invoiceDetails);
 
     const packageDetailsPromises = familyPackItems.map((item) =>
       MarketPlaceDao.getPackageDetailsDAO(item.packageId),
@@ -2384,28 +2409,15 @@ exports.getPostInvoiceDetails = async (req, res) => {
       ]);
 
     let pickupCenterDetails = null;
-    let deliveryChargeDetails = null;
 
     if (invoiceDetails.deliveryMethod === "Pickup" && invoiceDetails.centerId) {
       pickupCenterDetails = await MarketPlaceDao.getPickupCenterDetailsDAO(
         invoiceDetails.centerId,
       );
-    } else if (
-      invoiceDetails.deliveryMethod !== "Pickup" &&
-      invoiceDetails.city
-    ) {
-      deliveryChargeDetails = await MarketPlaceDao.getDeliveryChargeByCityDAO(
-        invoiceDetails.city,
-      );
-
-      // Nullify delivery charge if order has a Free Delivery coupon
-      if (
-        invoiceDetails.isCoupon === 1 &&
-        invoiceDetails.couponType === "Free Delivery"
-      ) {
-        deliveryChargeDetails = null;
-      }
     }
+
+    const deliveryChargeDetails =
+      await resolveInvoiceDeliveryCharge(invoiceDetails);
 
     // Get package details for each family pack item
     const packageDetailsPromises = familyPackItems.map(
@@ -2756,5 +2768,64 @@ exports.updateCoupenStatus = async (req, res) => {
     return res
       .status(500)
       .json({ error: "An error occurred while updating coupon status" });
+  }
+};
+
+exports.markCouponAsSold = async (req, res) => {
+  try {
+    const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+    console.log("Request URL:", fullUrl);
+    const { id } = await MarketPriceValidate.IdparamsSchema.validateAsync(
+      req.params,
+    );
+
+    const modifyBy = req.user?.userId;
+
+    const coupon = await MarketPlaceDao.getCouponByIdDao(id);
+
+    let message = "";
+    if (!coupon) {
+      message = "Voucher not found.";
+    } else if (Number(coupon.isSoild) === 1) {
+      message = "This voucher is already sold.";
+    } else if (coupon.status !== "Enabled") {
+      message = "Please enable the voucher before selling it.";
+    }
+
+    if (message) {
+      return res.status(201).json({
+        message: message,
+        status: false,
+      });
+    }
+
+    // Sets isSoild = 1, modifyBy and modifyAt
+    const result = await MarketPlaceDao.markCouponAsSoldDao(id, modifyBy);
+
+    if (result.affectedRows === 0) {
+      return res.json({
+        message: "voucher mark as sold unsuccessful",
+        result: result,
+        status: false,
+      });
+    }
+
+    res.status(201).json({
+      message: "voucher marked as sold successfully",
+      result: result,
+      status: true,
+    });
+  } catch (err) {
+    if (err.isJoi) {
+      return res
+        .status(400)
+        .json({ error: err.details[0].message, status: false });
+    }
+
+    console.error("Error executing query:", err);
+    return res.status(500).json({
+      error: "An error occurred while marking the voucher as sold",
+      status: false,
+    });
   }
 };

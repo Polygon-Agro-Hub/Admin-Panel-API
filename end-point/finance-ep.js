@@ -2080,14 +2080,18 @@ exports.getViewTransactionDocument = async (req, res) => {
 
     const document = await financeDao.getTransactionDocumentByIdDao(id);
 
+    console.log('document', document)
+
     if (!document || document.length === 0) {
       return res.status(404).json({ error: "Transaction document not found" });
     }
 
     const { total } = await financeDao.getTransactionOrdersDao(id);
 
+    console.log('total', total)
+
     const data = Array.isArray(document) ? document[0] : document;
-    data.transAmount = total;
+    // data.transAmount = total;
 
     return res.status(200).json({
       success: true,
@@ -2105,9 +2109,9 @@ exports.getViewTransactionDocument = async (req, res) => {
 exports.updateTransactionStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { transStatus, rejectReason } = req.body;
+    const { transStatus, rejectReason, actualAmount } = req.body;
 
-    const updatedBy = req.user.userId; 
+    const updatedBy = req.user.userId;
 
     if (!id) {
       return res.status(400).json({
@@ -2123,11 +2127,29 @@ exports.updateTransactionStatus = async (req, res) => {
       });
     }
 
+    const amount = Number(actualAmount);
+    if (
+      transStatus === "Approved" &&
+      (actualAmount === undefined ||
+        actualAmount === null ||
+        actualAmount === "" ||
+        !Number.isFinite(amount) ||
+        amount <= 0 ||
+        amount > 9999999999.99 ||
+        Math.abs(Math.round(amount * 100) - amount * 100) > 1e-6)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid actual amount received is required",
+      });
+    }
+
     await financeDao.updateTransactionStatusDao({
       id,
       transStatus,
       rejectReason,
       updatedBy,
+      actualAmount: transStatus === "Approved" ? amount : null,
     });
 
     return res.status(200).json({
@@ -2137,6 +2159,13 @@ exports.updateTransactionStatus = async (req, res) => {
 
   } catch (err) {
     console.log(err);
+
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({
+        success: false,
+        message: err.message,
+      });
+    }
 
     return res.status(500).json({
       success: false,

@@ -123,6 +123,15 @@ const insertHandlingFee = async (orders) => {
           );
         }
 
+        await connection.query(
+          `INSERT INTO returncanceltransaction (orderId, note, amount) VALUES (?, ?, ?)`,
+          [
+            order.id,
+            "The order was automatically returned because the customer did not pick it up on time.",
+            delta,
+          ],
+        );
+
         let result3 = await orderNotification(
           connection,
           order.id,

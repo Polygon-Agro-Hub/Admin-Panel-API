@@ -3044,6 +3044,13 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
     params.push(packageId);
   }
 
+  // Subscriptions: latest scheduled recent order first (plans without one go last).
+  // Recurring: newest plan first.
+  const orderBy =
+    kind === "Subscription"
+      ? "rp.sheduleDate IS NULL, rp.sheduleDate DESC, o.createdAt DESC, o.id DESC"
+      : "o.createdAt DESC, o.id DESC";
+
   const [rows] = await db.query(
     `
       SELECT
@@ -3052,10 +3059,13 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
         o.sheduleType,
         o.selectedDays,
         o.delivaryMethod,
-        o.fullName,
+        mu.title,
+        mu.firstName,
+        mu.lastName,
         os.grpStatus AS status,
         rp.invNo AS recentInvNo,
         rp.status AS recentStatus,
+        DATE_FORMAT(rp.sheduleDate, '%Y-%m-%d') AS recentSheduleDate,
         (
           SELECT GROUP_CONCAT(DISTINCT mp.displayName ORDER BY mp.displayName SEPARATOR '||')
           FROM collection_officer.processorders p2
@@ -3065,6 +3075,8 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
         ) AS packageNames
       FROM collection_officer.orders o
       JOIN collection_officer.ordersubcriptions os ON os.orderId = o.id
+      -- Customer = the marketplace user who owns the plan (same as the plan orders page)
+      LEFT JOIN collection_officer.marketplaceusers mu ON mu.id = o.userId
       -- Most recent process order created for the plan
       LEFT JOIN collection_officer.processorders rp ON rp.id = (
         SELECT p.id
@@ -3074,7 +3086,7 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
         LIMIT 1
       )
       WHERE ${where.join(" AND ")}
-      ORDER BY o.createdAt DESC, o.id DESC
+      ORDER BY ${orderBy}
     `,
     params
   );
@@ -3097,15 +3109,12 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
     };
   });
 
+  // Package Name dropdown: every Recurring package, Enabled or Disabled (deleted ones excluded)
   const [packages] = await db.query(
     `
-      SELECT DISTINCT mp.id, TRIM(mp.displayName) AS displayName
-      FROM collection_officer.orders o
-      JOIN collection_officer.ordersubcriptions os ON os.orderId = o.id
-      JOIN collection_officer.processorders p ON p.orderId = o.id
-      JOIN collection_officer.orderpackage op ON op.orderId = p.id
-      JOIN collection_officer.marketplacepackages mp ON mp.id = op.packageId
-      WHERE ${SUBSCRIPTION_PLAN_SQL}
+      SELECT mp.id, TRIM(mp.displayName) AS displayName
+      FROM collection_officer.marketplacepackages mp
+      WHERE mp.packageType = 'Recurring' AND mp.isValid = 1
       ORDER BY displayName
     `
   );
@@ -3117,8 +3126,9 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
  * One recurring / subscription plan (by orders.id) with all of its process orders
  * (one is created for each scheduled delivery). Resolves null when the plan doesn't exist.
  */
-exports.getRecurringPlanOrdersDao = async (orderId) => {
+exports.getRecurringPlanOrdersDao = async (orderId, filters = {}) => {
   const db = collectionofficer.promise();
+  const { orderedDate, scheduledDate, status, search } = filters;
 
   const [[plan]] = await db.query(
     `
@@ -3134,6 +3144,7 @@ exports.getRecurringPlanOrdersDao = async (orderId) => {
         o.validityPeriod,
         os.grpStatus AS status,
         DATE_FORMAT(os.lastSheduleDate, '%Y-%m-%d') AS lastSheduleDate,
+        os.packPrice,
         mu.title,
         mu.firstName,
         mu.lastName,
@@ -3171,6 +3182,27 @@ exports.getRecurringPlanOrdersDao = async (orderId) => {
     }
   }
 
+  // Orders table filters
+  const where = ["po.orderId = ?"];
+  const params = [orderId];
+  if (orderedDate) {
+    // createdAt is stored in UTC; compare on the Sri Lanka date (same as the retail orders list)
+    where.push("DATE(DATE_ADD(po.createdAt, INTERVAL 330 MINUTE)) = ?");
+    params.push(orderedDate);
+  }
+  if (scheduledDate) {
+    where.push("DATE(po.sheduleDate) = ?");
+    params.push(scheduledDate);
+  }
+  if (status) {
+    where.push("po.status = ?");
+    params.push(status);
+  }
+  if (search) {
+    where.push("po.invNo LIKE ?");
+    params.push(`%${search}%`);
+  }
+
   const [orders] = await db.query(
     `
       SELECT
@@ -3180,6 +3212,7 @@ exports.getRecurringPlanOrdersDao = async (orderId) => {
         po.paymentMethod,
         po.isPaid,
         po.amount,
+        po.fullTotal,
         po.creditPaid,
         po.moneyPaid,
         po.status,
@@ -3195,10 +3228,10 @@ exports.getRecurringPlanOrdersDao = async (orderId) => {
         ) AS packingStatus,
         po.createdAt
       FROM collection_officer.processorders po
-      WHERE po.orderId = ?
-      ORDER BY po.sheduleDate DESC, po.id DESC
+      WHERE ${where.join(" AND ")}
+      ORDER BY po.sheduleDate DESC, po.invNo DESC, po.id DESC
     `,
-    [orderId]
+    params
   );
 
   return {

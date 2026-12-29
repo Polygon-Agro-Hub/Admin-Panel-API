@@ -298,7 +298,7 @@ exports.checkVoucherInitialCodeExistsDAO = (initialCode) => {
     const sql = `
       SELECT id
       FROM coupon
-      WHERE category IN ('Vouchers', 'Giveaway') AND code REGEXP ?
+      WHERE category IN ('Vouchers', 'Giveaway', 'Selling') AND code REGEXP ?
       LIMIT 1
     `;
     collectionofficer.query(sql, [`^${initialCode}[0-9]{5}$`], (err, results) => {
@@ -328,7 +328,7 @@ exports.createVoucherDAO = (voucher, codes, modifyBy) => {
     `;
     const rows = codes.map((code) => [
       code,
-      voucher.isGiveaway ? "Giveaway" : "Vouchers",
+      voucher.dbCategory,
       "Fixed Amount",
       null,
       voucher.status,
@@ -357,84 +357,76 @@ exports.getAllCoupenDAO = (
   types,
   searchText,
   usedStatus,
+  sellingStatus,
 ) => {
   return new Promise((resolve, reject) => {
-    let countParms = [category];
-    let dataParms = [category];
+    let whereSql = " WHERE c.category = ? ";
+    const params = [category];
 
-    let countSql = `
-      SELECT COUNT(*) AS total
-      FROM coupon c
-      WHERE c.category = ?
-    `;
+    if (status) {
+      whereSql += " AND c.status = ? ";
+      params.push(status);
+    }
 
-    let dataSql = `
+    if (searchText) {
+      whereSql += " AND c.code LIKE ? ";
+      params.push(`%${searchText}%`);
+    }
+
+    // Used filter applies to single-use and selling vouchers
+    if (usedStatus && ["Giveaway", "Selling"].includes(category)) {
+      whereSql +=
+        usedStatus === "Yes"
+          ? " AND COALESCE(c.usedCount, 0) >= 1 "
+          : " AND COALESCE(c.usedCount, 0) = 0 ";
+    }
+
+    // Selling filter only applies to selling vouchers
+    if (sellingStatus && category === "Selling") {
+      whereSql +=
+        sellingStatus === "Sold"
+          ? " AND c.isSoild = 1 "
+          : " AND COALESCE(c.isSoild, 0) = 0 ";
+    }
+
+    // Type filter only applies to promos
+    if (types && category === "Promos") {
+      whereSql += " AND c.type = ? ";
+      params.push(types);
+    }
+
+    const countSql = `SELECT COUNT(*) AS total FROM coupon c ${whereSql}`;
+
+    const dataSql = `
       SELECT
         c.*,
         c.modifyAt AS modifiedAt,
         au.userName AS modifiedBy
       FROM coupon c
       LEFT JOIN agro_world_admin.adminusers au ON c.modifyBy = au.id
-      WHERE c.category = ?
-    `;
-
-    if (status) {
-      countSql += " AND c.status = ? ";
-      dataSql += " AND c.status = ? ";
-      countParms.push(status);
-      dataParms.push(status);
-    }
-
-    if (searchText) {
-      countSql += " AND c.code LIKE ? ";
-      dataSql += " AND c.code LIKE ? ";
-      const searchPattern = `%${searchText}%`;
-      countParms.push(searchPattern);
-      dataParms.push(searchPattern);
-    }
-
-    // Used filter only applies to giveaway vouchers (used = usedCount >= 1)
-    if (usedStatus && category === "Giveaway") {
-      const usedCondition =
-        usedStatus === "Yes"
-          ? " AND COALESCE(c.usedCount, 0) >= 1 "
-          : " AND COALESCE(c.usedCount, 0) = 0 ";
-      countSql += usedCondition;
-      dataSql += usedCondition;
-    }
-
-    // Type filter only applies to promos
-    if (types && category === "Promos") {
-      countSql += " AND c.type = ? ";
-      dataSql += " AND c.type = ? ";
-      countParms.push(types);
-      dataParms.push(types);
-    }
-
-    dataSql += `
+      ${whereSql}
       ORDER BY c.createdAt DESC, c.id DESC
       LIMIT ? OFFSET ?
     `;
-    dataParms.push(limit);
-    dataParms.push(offset);
 
-    collectionofficer.query(countSql, countParms, (countErr, countResults) => {
+    collectionofficer.query(countSql, params, (countErr, countResults) => {
       if (countErr) {
         console.log(countErr);
         return reject(countErr);
       }
 
-      collectionofficer.query(dataSql, dataParms, (dataErr, dataResults) => {
-        if (dataErr) {
-          console.log(dataErr);
-          return reject(dataErr);
-        }
+      collectionofficer.query(
+        dataSql,
+        [...params, limit, offset],
+        (dataErr, dataResults) => {
+          if (dataErr) {
+            console.log(dataErr);
+            return reject(dataErr);
+          }
 
-        resolve({
-          total: countResults[0].total,
-          items: dataResults,
-        });
-      });
+          resolve({ total: countResults[0].total, items: dataResults });
+        },
+      );
     });
   });
 };
@@ -1474,7 +1466,7 @@ exports.getAllRetailOrderDetails = (
     let sql = `
       SELECT 
         o.id, po.id AS orderId, 
-        o.fullName AS customerName, 
+        TRIM(CONCAT_WS(' ', mu.firstName, mu.lastName)) AS customerName, 
         o.delivaryMethod AS method, 
         po.fullTotal AS amount,
         po.invNo, 
@@ -1511,7 +1503,8 @@ exports.getAllRetailOrderDetails = (
 
     if (searchItem) {
       const searchQuery = `%${searchItem.split("").join("%")}%`;
-      whereClause += " AND (po.invNo LIKE ? OR o.fullName LIKE ?)";
+      whereClause +=
+        " AND (po.invNo LIKE ? OR CONCAT_WS(' ', mu.firstName, mu.lastName) LIKE ?)";
       searchParams.push(searchQuery, searchQuery);
     }
 
@@ -2507,6 +2500,7 @@ exports.getInvoiceDetailsDAO = (processOrderId) => {
         o.id AS orderId,
         o.centerId,
         o.orderApp,
+        o.ordType,
         o.delivaryMethod AS deliveryMethod,
         po.discount AS orderDiscount,
         o.createdAt AS invoiceDate,
@@ -2597,7 +2591,18 @@ exports.getFamilyPackItemsDAO = (orderId) => {
         mp.packingFee,
         mp.serviceFee,
         op.reviewValue,
-        mp.packageFee AS amount
+        COALESCE(
+          (
+            SELECT os1.packPrice
+            FROM processorders p1
+            JOIN orders o1             ON o1.id = p1.orderId
+            JOIN ordersubcriptions os1 ON os1.orderId = o1.id
+            WHERE p1.id = op.orderId
+            ORDER BY os1.id DESC
+            LIMIT 1
+          ),
+          mp.packageFee
+        ) * op.qty AS amount
       FROM orderpackage op
       JOIN marketplacepackages mp ON op.packageId = mp.id
       WHERE op.orderId = ?
@@ -2606,10 +2611,14 @@ exports.getFamilyPackItemsDAO = (orderId) => {
     collectionofficer.query(sql, [orderId], (err, results) => {
       if (err) return reject(err);
 
+      // Rows are expanded one per package unit, so each expanded row
+      // carries the per-unit price (amount is price * qty from SQL).
       const expanded = [];
       results.forEach((row) => {
-        for (let i = 0; i < row.qty; i++) {
-          expanded.push({ ...row });
+        const qty = Number(row.qty) || 0;
+        const unitAmount = qty > 0 ? Number(row.amount) / qty : Number(row.amount);
+        for (let i = 0; i < qty; i++) {
+          expanded.push({ ...row, amount: unitAmount });
         }
       });
 
@@ -2823,7 +2832,7 @@ exports.getAllWholesaleOrderDetails = (
       SELECT 
         o.id, 
         po.id AS orderId, 
-        o.fullName AS customerName, 
+        TRIM(CONCAT_WS(' ', mu.firstName, mu.lastName)) AS customerName, 
         o.delivaryMethod AS method, 
         po.fullTotal AS amount, 
         po.invNo, po.status,
@@ -2848,7 +2857,8 @@ exports.getAllWholesaleOrderDetails = (
 
     if (searchItem) {
       const searchQuery = `%${searchItem.split("").join("%")}%`;
-      whereClause += " AND (po.invNo LIKE ? OR o.fullName LIKE ?)";
+      whereClause +=
+        " AND (po.invNo LIKE ? OR CONCAT_WS(' ', mu.firstName, mu.lastName) LIKE ?)";
       searchParams.push(searchQuery, searchQuery);
     }
 
@@ -3937,7 +3947,7 @@ exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
       UPDATE coupon
       SET status = ?, modifyBy = ?, modifyAt = NOW()
       WHERE id = ? AND status != 'Finished'
-        AND NOT (category = 'Giveaway' AND COALESCE(usedCount, 0) >= 1)
+        AND NOT (category IN ('Giveaway', 'Selling') AND COALESCE(usedCount, 0) >= 1)
     `;
 
     collectionofficer.query(sql, [status, modifyBy, id], (err, results) => {
@@ -3946,6 +3956,32 @@ exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
         return reject(err);
       }
       resolve(results.affectedRows > 0);
+    });
+  });
+};
+
+exports.getCouponByIdDao = (id) => {
+  return new Promise((resolve, reject) => {
+    const sql = `SELECT id, code, status, isSoild FROM coupon WHERE id = ?`;
+
+    collectionofficer.query(sql, [id], (err, results) => {
+      if (err) return reject(err);
+      resolve(results[0]);
+    });
+  });
+};
+
+exports.markCouponAsSoldDao = (id, modifyBy) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+      UPDATE coupon
+      SET isSoild = 1, modifyBy = ?, modifyAt = NOW()
+      WHERE id = ? AND isSoild = 0 AND status = 'Enabled'
+    `;
+
+    collectionofficer.query(sql, [modifyBy, id], (err, result) => {
+      if (err) return reject(err);
+      resolve(result);
     });
   });
 };
