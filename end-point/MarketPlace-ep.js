@@ -2443,17 +2443,13 @@ exports.getPostInvoiceDetails = async (req, res) => {
 
     const invoiceDetails =
       await MarketPlaceDao.getInvoiceDetailsDAO(processOrderId);
+      console.log('invoiceDetails', invoiceDetails)
 
     if (!invoiceDetails) {
       return res.status(404).json({
         success: false,
         error: "Invoice not found",
       });
-    }
-
-    // Post-invoice Grand Total: processorders.amount, fullTotal when amount is NULL
-    if (invoiceDetails.orderAmount !== null && invoiceDetails.orderAmount !== undefined) {
-      invoiceDetails.grandTotal = invoiceDetails.orderAmount;
     }
 
     const [familyPackItems, additionalItems, billingDetails] =

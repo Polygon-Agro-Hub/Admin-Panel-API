@@ -3251,6 +3251,8 @@ exports.getRecurringPlanOrdersDao = async (orderId, filters = {}) => {
         po.isPaid,
         po.amount,
         po.fullTotal,
+        po.deliveryCharge,
+        po.curDlvrCharge,
         po.creditPaid,
         po.moneyPaid,
         po.status,
