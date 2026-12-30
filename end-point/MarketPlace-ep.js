@@ -2451,6 +2451,11 @@ exports.getPostInvoiceDetails = async (req, res) => {
       });
     }
 
+    // Post-invoice Grand Total: processorders.amount, fullTotal when amount is NULL
+    if (invoiceDetails.orderAmount !== null && invoiceDetails.orderAmount !== undefined) {
+      invoiceDetails.grandTotal = invoiceDetails.orderAmount;
+    }
+
     const [familyPackItems, additionalItems, billingDetails] =
       await Promise.all([
         MarketPlaceDao.getFamilyPackItemsDAO(processOrderId),

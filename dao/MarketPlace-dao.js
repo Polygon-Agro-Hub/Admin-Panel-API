@@ -2651,7 +2651,9 @@ exports.getInvoiceDetailsDAO = (processOrderId) => {
         po.couponValue,
         po.invNo AS invoiceNumber,
         po.paymentMethod AS paymentMethod,
+        -- Pre-invoice Grand Total = fullTotal; the post-invoice endpoint uses amount (fullTotal when NULL)
         po.fullTotal AS grandTotal,
+        po.amount AS orderAmount,
         mu.email AS userEmail,
         po.isPaid,
         po.creditPaid,
