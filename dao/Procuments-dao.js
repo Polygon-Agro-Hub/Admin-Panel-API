@@ -2702,7 +2702,14 @@ exports.getAllOrdersDao = (
         po.paymentMethod,
         po.creditPaid,
         po.moneyPaid,
-        po.fullTotal AS amount,   
+        -- Amount = post-invoice Grand Total: amount when set (> 0); otherwise fullTotal with the
+        -- original delivery charge swapped for curDlvrCharge (Delivery orders, when it is set)
+        CASE
+          WHEN po.amount IS NOT NULL AND po.amount <> 0 THEN po.amount
+          WHEN o.delivaryMethod = 'Delivery' AND po.curDlvrCharge IS NOT NULL
+            THEN po.fullTotal - COALESCE(po.deliveryCharge, 0) + po.curDlvrCharge
+          ELSE po.fullTotal
+        END AS amount,
         po.total,
         po.status,
         po.qrCode,
@@ -2804,7 +2811,14 @@ exports.downloadOrdersDao = ({
         po.isPaid,
         po.isConfirmed,
         po.isFinalized,
-        po.fullTotal AS amount,
+        -- Amount = post-invoice Grand Total: amount when set (> 0); otherwise fullTotal with the
+        -- original delivery charge swapped for curDlvrCharge (Delivery orders, when it is set)
+        CASE
+          WHEN po.amount IS NOT NULL AND po.amount <> 0 THEN po.amount
+          WHEN o.delivaryMethod = 'Delivery' AND po.curDlvrCharge IS NOT NULL
+            THEN po.fullTotal - COALESCE(po.deliveryCharge, 0) + po.curDlvrCharge
+          ELSE po.fullTotal
+        END AS amount,
         po.status,
         o.isPackage,
         o.createdAt AS orderedDate,
@@ -3044,12 +3058,8 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
     params.push(packageId);
   }
 
-  // Subscriptions: latest scheduled recent order first (plans without one go last).
-  // Recurring: newest plan first.
-  const orderBy =
-    kind === "Subscription"
-      ? "rp.sheduleDate IS NULL, rp.sheduleDate DESC, o.createdAt DESC, o.id DESC"
-      : "o.createdAt DESC, o.id DESC";
+  // Recurring and Subscription: newest order first (orders.createdAt)
+  const orderBy = "o.createdAt DESC, o.id DESC";
 
   const [rows] = await db.query(
     `
@@ -3066,12 +3076,28 @@ exports.getRecurringSubscriptionOrdersDao = async (kind, status, packageId) => {
         rp.invNo AS recentInvNo,
         rp.status AS recentStatus,
         DATE_FORMAT(rp.sheduleDate, '%Y-%m-%d') AS recentSheduleDate,
+        o.validityPeriod,
+        os.packPrice,
+        os.allPackPrice,
+        -- Main package / add-on count of the recent order (subscription price line)
+        (
+          SELECT GROUP_CONCAT(DISTINCT TRIM(mp.displayName) ORDER BY mp.displayName SEPARATOR ', ')
+          FROM collection_officer.orderpackage op
+          JOIN collection_officer.marketplacepackages mp ON mp.id = op.packageId
+          WHERE op.orderId = rp.id AND mp.useOfPack = 'Main'
+        ) AS recentMainPackage,
+        (
+          SELECT COUNT(DISTINCT op.packageId)
+          FROM collection_officer.orderpackage op
+          JOIN collection_officer.marketplacepackages mp ON mp.id = op.packageId
+          WHERE op.orderId = rp.id AND mp.useOfPack = 'Add-on'
+        ) AS recentAddonCount,
         (
           SELECT GROUP_CONCAT(DISTINCT mp.displayName ORDER BY mp.displayName SEPARATOR '||')
           FROM collection_officer.processorders p2
           JOIN collection_officer.orderpackage op ON op.orderId = p2.id
           JOIN collection_officer.marketplacepackages mp ON mp.id = op.packageId
-          WHERE p2.orderId = o.id
+          WHERE p2.orderId = o.id AND mp.useOfPack = 'Main' -- title shows main packages only
         ) AS packageNames
       FROM collection_officer.orders o
       JOIN collection_officer.ordersubcriptions os ON os.orderId = o.id
@@ -3145,6 +3171,7 @@ exports.getRecurringPlanOrdersDao = async (orderId, filters = {}) => {
         os.grpStatus AS status,
         DATE_FORMAT(os.lastSheduleDate, '%Y-%m-%d') AS lastSheduleDate,
         os.packPrice,
+        os.allPackPrice,
         mu.title,
         mu.firstName,
         mu.lastName,
@@ -3159,7 +3186,7 @@ exports.getRecurringPlanOrdersDao = async (orderId, filters = {}) => {
           FROM collection_officer.processorders p2
           JOIN collection_officer.orderpackage op ON op.orderId = p2.id
           JOIN collection_officer.marketplacepackages mp ON mp.id = op.packageId
-          WHERE p2.orderId = o.id
+          WHERE p2.orderId = o.id AND mp.useOfPack = 'Main' -- title shows main packages only
         ) AS packageNames
       FROM collection_officer.orders o
       JOIN collection_officer.ordersubcriptions os ON os.orderId = o.id
@@ -3172,6 +3199,31 @@ exports.getRecurringPlanOrdersDao = async (orderId, filters = {}) => {
   );
 
   if (!plan) return null;
+
+  // Subscribed packages = packages of the most recent process order (main first).
+  // price: main = ordersubcriptions.packPrice, add-on = its packageFee.
+  const [subscribedPackages] = await db.query(
+    `
+      SELECT
+        mp.id,
+        TRIM(mp.displayName) AS displayName,
+        mp.useOfPack,
+        CASE WHEN mp.useOfPack = 'Add-on' THEN mp.packageFee ELSE ? END AS price,
+        op.qty
+      FROM collection_officer.orderpackage op
+      JOIN collection_officer.marketplacepackages mp ON mp.id = op.packageId
+      WHERE op.orderId = (
+        SELECT p.id
+        FROM collection_officer.processorders p
+        WHERE p.orderId = ?
+        ORDER BY p.createdAt DESC, p.id DESC
+        LIMIT 1
+      )
+      ORDER BY mp.useOfPack = 'Add-on', op.id
+    `,
+    [plan.packPrice, orderId]
+  );
+  plan.subscribedPackages = subscribedPackages;
 
   let selectedDays = plan.selectedDays;
   if (typeof selectedDays === "string") {
@@ -3213,6 +3265,8 @@ exports.getRecurringPlanOrdersDao = async (orderId, filters = {}) => {
         po.isPaid,
         po.amount,
         po.fullTotal,
+        po.deliveryCharge,
+        po.curDlvrCharge,
         po.creditPaid,
         po.moneyPaid,
         po.status,

@@ -324,3 +324,8 @@ exports.checkPriceListIdsValidation = Joi.object({
     .max(20000)
     .required(),
 });
+
+exports.getAddonPackagesSchema = Joi.object({
+  // Main marketplace package ID
+  id: Joi.number().integer().positive().required(),
+});

@@ -61,6 +61,12 @@ router.get(
   marketPlaceEp.getAllProductCropCatogory
 );
 
+router.get(
+  "/get-related-main-packages",
+  authMiddleware,
+  marketPlaceEp.getRelatedMainPackages
+);
+
 router.post(
   "/add-package",
   authMiddleware,
@@ -370,5 +376,11 @@ router.patch(
 );
 
 router.patch("/mark-coupon-sold/:id", authMiddleware, marketPlaceEp.markCouponAsSold);
+
+router.get(
+  "/get-addon-packages/:id",
+  authMiddleware,
+  marketPlaceEp.getAddonPackagesByPackageId
+);
 
 module.exports = router;
