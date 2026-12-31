@@ -1604,7 +1604,14 @@ exports.getAllRetailOrderDetails = (
         o.id, po.id AS orderId, 
         TRIM(CONCAT_WS(' ', mu.firstName, mu.lastName)) AS customerName, 
         o.delivaryMethod AS method, 
-        po.fullTotal AS amount,
+        -- Amount = post-invoice Grand Total: amount when set (> 0); otherwise fullTotal with the
+        -- original delivery charge swapped for curDlvrCharge (Delivery orders, when it is set)
+        CASE
+          WHEN po.amount IS NOT NULL AND po.amount <> 0 THEN po.amount
+          WHEN o.delivaryMethod = 'Delivery' AND po.curDlvrCharge IS NOT NULL
+            THEN po.fullTotal - COALESCE(po.deliveryCharge, 0) + po.curDlvrCharge
+          ELSE po.fullTotal
+        END AS amount,
         po.invNo, 
         po.status,
         po.qrCode,
@@ -2651,7 +2658,11 @@ exports.getInvoiceDetailsDAO = (processOrderId) => {
         po.couponValue,
         po.invNo AS invoiceNumber,
         po.paymentMethod AS paymentMethod,
+        -- Pre-invoice Grand Total = fullTotal. The post-invoice works its total out on the
+        -- frontend from amount / fullTotal / deliveryFee / currentDeliveryCharge.
         po.fullTotal AS grandTotal,
+        po.amount AS orderAmount,
+        po.fullTotal AS fullTotal,
         mu.email AS userEmail,
         po.isPaid,
         po.creditPaid,

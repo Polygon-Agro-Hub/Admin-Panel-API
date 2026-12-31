@@ -2443,6 +2443,7 @@ exports.getPostInvoiceDetails = async (req, res) => {
 
     const invoiceDetails =
       await MarketPlaceDao.getInvoiceDetailsDAO(processOrderId);
+      console.log('invoiceDetails', invoiceDetails)
 
     if (!invoiceDetails) {
       return res.status(404).json({
