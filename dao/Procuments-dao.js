@@ -2702,7 +2702,14 @@ exports.getAllOrdersDao = (
         po.paymentMethod,
         po.creditPaid,
         po.moneyPaid,
-        po.fullTotal AS amount,   
+        -- Amount = post-invoice Grand Total: amount when set (> 0); otherwise fullTotal with the
+        -- original delivery charge swapped for curDlvrCharge (Delivery orders, when it is set)
+        CASE
+          WHEN po.amount IS NOT NULL AND po.amount <> 0 THEN po.amount
+          WHEN o.delivaryMethod = 'Delivery' AND po.curDlvrCharge IS NOT NULL
+            THEN po.fullTotal - COALESCE(po.deliveryCharge, 0) + po.curDlvrCharge
+          ELSE po.fullTotal
+        END AS amount,
         po.total,
         po.status,
         po.qrCode,
@@ -2804,7 +2811,14 @@ exports.downloadOrdersDao = ({
         po.isPaid,
         po.isConfirmed,
         po.isFinalized,
-        po.fullTotal AS amount,
+        -- Amount = post-invoice Grand Total: amount when set (> 0); otherwise fullTotal with the
+        -- original delivery charge swapped for curDlvrCharge (Delivery orders, when it is set)
+        CASE
+          WHEN po.amount IS NOT NULL AND po.amount <> 0 THEN po.amount
+          WHEN o.delivaryMethod = 'Delivery' AND po.curDlvrCharge IS NOT NULL
+            THEN po.fullTotal - COALESCE(po.deliveryCharge, 0) + po.curDlvrCharge
+          ELSE po.fullTotal
+        END AS amount,
         po.status,
         o.isPackage,
         o.createdAt AS orderedDate,
