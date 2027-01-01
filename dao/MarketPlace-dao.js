@@ -2590,6 +2590,14 @@ exports.getUserOrdersDao = async (userId, status) => {
         P.creditPaid,
         P.moneyPaid,
         P.fullTotal,
+        -- Amount = post-invoice Grand Total: amount when set (> 0); otherwise fullTotal with the
+        -- original delivery charge swapped for curDlvrCharge (Delivery orders, when it is set)
+        CASE
+          WHEN P.amount IS NOT NULL AND P.amount <> 0 THEN P.amount
+          WHEN O.delivaryMethod = 'Delivery' AND P.curDlvrCharge IS NOT NULL
+            THEN P.fullTotal - COALESCE(P.deliveryCharge, 0) + P.curDlvrCharge
+          ELSE P.fullTotal
+        END AS amount,
         P.createdAt,
         P.status
       FROM processorders P
@@ -2981,7 +2989,14 @@ exports.getAllWholesaleOrderDetails = (
         po.id AS orderId, 
         TRIM(CONCAT_WS(' ', mu.firstName, mu.lastName)) AS customerName, 
         o.delivaryMethod AS method, 
-        po.fullTotal AS amount, 
+        -- Amount = post-invoice Grand Total: amount when set (> 0); otherwise fullTotal with the
+        -- original delivery charge swapped for curDlvrCharge (Delivery orders, when it is set)
+        CASE
+          WHEN po.amount IS NOT NULL AND po.amount <> 0 THEN po.amount
+          WHEN o.delivaryMethod = 'Delivery' AND po.curDlvrCharge IS NOT NULL
+            THEN po.fullTotal - COALESCE(po.deliveryCharge, 0) + po.curDlvrCharge
+          ELSE po.fullTotal
+        END AS amount,
         po.invNo, po.status,
         po.qrCode,
         po.paymentMethod,
