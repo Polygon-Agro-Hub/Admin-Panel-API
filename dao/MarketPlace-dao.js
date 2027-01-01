@@ -298,7 +298,7 @@ exports.checkVoucherInitialCodeExistsDAO = (initialCode) => {
     const sql = `
       SELECT id
       FROM coupon
-      WHERE category IN ('Vouchers', 'Giveaway') AND code REGEXP ?
+      WHERE category IN ('Vouchers', 'Giveaway', 'Selling') AND code REGEXP ?
       LIMIT 1
     `;
     collectionofficer.query(sql, [`^${initialCode}[0-9]{5}$`], (err, results) => {
@@ -328,7 +328,7 @@ exports.createVoucherDAO = (voucher, codes, modifyBy) => {
     `;
     const rows = codes.map((code) => [
       code,
-      voucher.isGiveaway ? "Giveaway" : "Vouchers",
+      voucher.dbCategory,
       "Fixed Amount",
       null,
       voucher.status,
@@ -357,84 +357,76 @@ exports.getAllCoupenDAO = (
   types,
   searchText,
   usedStatus,
+  sellingStatus,
 ) => {
   return new Promise((resolve, reject) => {
-    let countParms = [category];
-    let dataParms = [category];
+    let whereSql = " WHERE c.category = ? ";
+    const params = [category];
 
-    let countSql = `
-      SELECT COUNT(*) AS total
-      FROM coupon c
-      WHERE c.category = ?
-    `;
+    if (status) {
+      whereSql += " AND c.status = ? ";
+      params.push(status);
+    }
 
-    let dataSql = `
+    if (searchText) {
+      whereSql += " AND c.code LIKE ? ";
+      params.push(`%${searchText}%`);
+    }
+
+    // Used filter applies to single-use and selling vouchers
+    if (usedStatus && ["Giveaway", "Selling"].includes(category)) {
+      whereSql +=
+        usedStatus === "Yes"
+          ? " AND COALESCE(c.usedCount, 0) >= 1 "
+          : " AND COALESCE(c.usedCount, 0) = 0 ";
+    }
+
+    // Selling filter only applies to selling vouchers
+    if (sellingStatus && category === "Selling") {
+      whereSql +=
+        sellingStatus === "Sold"
+          ? " AND c.isSoild = 1 "
+          : " AND COALESCE(c.isSoild, 0) = 0 ";
+    }
+
+    // Type filter only applies to promos
+    if (types && category === "Promos") {
+      whereSql += " AND c.type = ? ";
+      params.push(types);
+    }
+
+    const countSql = `SELECT COUNT(*) AS total FROM coupon c ${whereSql}`;
+
+    const dataSql = `
       SELECT
         c.*,
         c.modifyAt AS modifiedAt,
         au.userName AS modifiedBy
       FROM coupon c
       LEFT JOIN agro_world_admin.adminusers au ON c.modifyBy = au.id
-      WHERE c.category = ?
-    `;
-
-    if (status) {
-      countSql += " AND c.status = ? ";
-      dataSql += " AND c.status = ? ";
-      countParms.push(status);
-      dataParms.push(status);
-    }
-
-    if (searchText) {
-      countSql += " AND c.code LIKE ? ";
-      dataSql += " AND c.code LIKE ? ";
-      const searchPattern = `%${searchText}%`;
-      countParms.push(searchPattern);
-      dataParms.push(searchPattern);
-    }
-
-    // Used filter only applies to giveaway vouchers (used = usedCount >= 1)
-    if (usedStatus && category === "Giveaway") {
-      const usedCondition =
-        usedStatus === "Yes"
-          ? " AND COALESCE(c.usedCount, 0) >= 1 "
-          : " AND COALESCE(c.usedCount, 0) = 0 ";
-      countSql += usedCondition;
-      dataSql += usedCondition;
-    }
-
-    // Type filter only applies to promos
-    if (types && category === "Promos") {
-      countSql += " AND c.type = ? ";
-      dataSql += " AND c.type = ? ";
-      countParms.push(types);
-      dataParms.push(types);
-    }
-
-    dataSql += `
+      ${whereSql}
       ORDER BY c.createdAt DESC, c.id DESC
       LIMIT ? OFFSET ?
     `;
-    dataParms.push(limit);
-    dataParms.push(offset);
 
-    collectionofficer.query(countSql, countParms, (countErr, countResults) => {
+    collectionofficer.query(countSql, params, (countErr, countResults) => {
       if (countErr) {
         console.log(countErr);
         return reject(countErr);
       }
 
-      collectionofficer.query(dataSql, dataParms, (dataErr, dataResults) => {
-        if (dataErr) {
-          console.log(dataErr);
-          return reject(dataErr);
-        }
+      collectionofficer.query(
+        dataSql,
+        [...params, limit, offset],
+        (dataErr, dataResults) => {
+          if (dataErr) {
+            console.log(dataErr);
+            return reject(dataErr);
+          }
 
-        resolve({
-          total: countResults[0].total,
-          items: dataResults,
-        });
-      });
+          resolve({ total: countResults[0].total, items: dataResults });
+        },
+      );
     });
   });
 };
@@ -519,10 +511,11 @@ exports.getAllProductCropCatogoryDAO = () => {
   });
 };
 
-exports.creatPackageDAO = async (data, profileImageUrl) => {
-  return new Promise((resolve, reject) => {
+// Builds the marketplacepackages INSERT (used by create and edit).
+// status: override the default status (create: Main -> Disabled, Add-on -> Enabled)
+const buildPackageInsert = (data, profileImageUrl, status = null) => {
     const sql =
-      "INSERT INTO marketplacepackages (displayName, status, packageFee, quarterlyPrice, halfYearPrice, annualPrice, productPrice, packingFee, serviceFee, profit, image, description, packageType, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+      "INSERT INTO marketplacepackages (displayName, status, packageFee, quarterlyPrice, halfYearPrice, annualPrice, productPrice, packingFee, serviceFee, profit, image, description, packageType, useOfPack, isValid, startDate, endDate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     // Convert ISO datetime strings to MySQL-compatible 'YYYY-MM-DD' format
     const formatDate = (value) => {
@@ -564,7 +557,8 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
 
     const values = [
       data.displayName,
-      'Disabled', // status always defaults to Disabled on creation
+      // Created: Main packages start Disabled, add-on packages are Enabled right away
+      status || (data.useOfPack === "Add-on" ? "Enabled" : "Disabled"),
       data.packagePrice ?? null, // Single Package Price -> packageFee
       tierPrice(data.quarterlyPrice), // 3 Months  -> quarterlyPrice
       tierPrice(data.halfYearPrice),  // 6 Months  -> halfYearPrice
@@ -576,9 +570,18 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
       profileImageUrl,
       data.description,
       data.packageType,
+      data.useOfPack === "Add-on" ? "Add-on" : "Main", // useOfPack
+      1, // isValid
       formatDate(data.startDate),
       formatDate(data.endDate),
     ];
+
+    return { sql, values };
+};
+
+exports.creatPackageDAO = async (data, profileImageUrl) => {
+  return new Promise((resolve, reject) => {
+    const { sql, values } = buildPackageInsert(data, profileImageUrl);
 
     collectionofficer.query(sql, values, (err, results) => {
       if (err) {
@@ -589,6 +592,140 @@ exports.creatPackageDAO = async (data, profileImageUrl) => {
       }
     });
   });
+};
+
+/**
+ * Edit = create a new package row and invalidate the old one, in ONE transaction:
+ *  1. read the old row's useOfPack (the DB value, not the client's)
+ *  2. insert the new marketplacepackages row: Enabled, isValid = 1
+ *     (Add-on: Recurring, single price)
+ *  3. old row -> isValid = 0, status = 'Disabled'
+ *  4. insert the package items for the new row
+ *  5. copy packageaddon links to the new id:
+ *     - Main:   (oldMain, addon) -> (newMain, addon) for add-ons with isValid = 1
+ *     - Add-on: (main, oldAddon) -> (main, newAddon) for mains with isValid = 1
+ * Returns the new package id, or null when the old package doesn't exist.
+ */
+exports.editPackageTxDAO = async (oldId, data, profileImageUrl, items) => {
+  const connection = await collectionofficer.promise().getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [oldRows] = await connection.query(
+      "SELECT id, useOfPack, packageType FROM marketplacepackages WHERE id = ? FOR UPDATE",
+      [oldId]
+    );
+    if (oldRows.length === 0) {
+      await connection.rollback();
+      return null;
+    }
+
+    const isAddon = oldRows[0].useOfPack === "Add-on";
+    // Package type can't be changed on edit: always keep the stored one
+    const pkg = {
+      ...data,
+      useOfPack: isAddon ? "Add-on" : "Main",
+      packageType: oldRows[0].packageType || data.packageType,
+    };
+    if (isAddon) {
+      pkg.packageType = "Recurring";
+      pkg.endDate = null;
+      pkg.quarterlyPrice = null;
+      pkg.halfYearPrice = null;
+      pkg.annualPrice = null;
+    }
+
+    // Edited packages (Main and Add-on) are always Enabled with isValid = 1
+    const { sql, values } = buildPackageInsert(pkg, profileImageUrl, "Enabled");
+    const [insertResult] = await connection.query(sql, values);
+    const newId = insertResult.insertId;
+
+    await connection.query(
+      "UPDATE marketplacepackages SET isValid = 0, status = 'Disabled' WHERE id = ?",
+      [oldId]
+    );
+
+    for (const item of items) {
+      await connection.query(
+        "INSERT INTO packagedetails (packageId, productTypeId, qty) VALUES (?, ?, ?)",
+        [newId, item.productTypeId, item.qty]
+      );
+    }
+
+    if (isAddon) {
+      await connection.query(
+        `
+          INSERT INTO packageaddon (mainId, subId)
+          SELECT DISTINCT pa.mainId, ?
+          FROM packageaddon pa
+          JOIN marketplacepackages m ON m.id = pa.mainId
+          WHERE pa.subId = ? AND m.isValid = 1
+        `,
+        [newId, oldId]
+      );
+    } else {
+      await connection.query(
+        `
+          INSERT INTO packageaddon (mainId, subId)
+          SELECT DISTINCT ?, pa.subId
+          FROM packageaddon pa
+          JOIN marketplacepackages s ON s.id = pa.subId
+          WHERE pa.mainId = ? AND s.isValid = 1
+        `,
+        [newId, oldId]
+      );
+    }
+
+    await connection.commit();
+    return newId;
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    connection.release();
+  }
+};
+
+// Main packages an add-on can be attached to:
+// Main + Recurring + Enabled + valid.
+exports.getRelatedMainPackagesDAO = async () => {
+  const [rows] = await collectionofficer.promise().query(
+    `
+      SELECT id, TRIM(displayName) AS displayName
+      FROM marketplacepackages
+      WHERE useOfPack = 'Main'
+        AND packageType = 'Recurring'
+        AND status = 'Enabled'
+        AND isValid = 1
+      ORDER BY displayName
+    `
+  );
+  return rows;
+};
+
+exports.isRelatedMainPackageDAO = async (id) => {
+  const [rows] = await collectionofficer.promise().query(
+    `
+      SELECT id
+      FROM marketplacepackages
+      WHERE id = ?
+        AND useOfPack = 'Main'
+        AND packageType = 'Recurring'
+        AND status = 'Enabled'
+        AND isValid = 1
+      LIMIT 1
+    `,
+    [id]
+  );
+  return rows.length > 0;
+};
+
+exports.createPackageAddonDAO = async (mainId, subId) => {
+  const [result] = await collectionofficer.promise().query(
+    "INSERT INTO packageaddon (mainId, subId) VALUES (?, ?)",
+    [mainId, subId]
+  );
+  return result.insertId;
 };
 
 exports.creatPackageDetailsDAO = async (data, packageId) => {
@@ -747,13 +884,17 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
       SELECT
         MP.id,
         MP.displayName,
-        (MP.packageFee) AS total,
+        MP.image,
+        MP.description,
+        MP.packageFee AS total,
         MP.status,
         MP.packageType,
         MP.startDate,
         MP.endDate,
+        MP.created_at,
         DP.defineDate,
-        AU.userName AS adminUser
+        AU.userName AS adminUser,
+        COALESCE(PA.addonCount, 0) AS addonCount
       FROM marketplacepackages MP
       LEFT JOIN (
         -- Get latest modification per package
@@ -766,24 +907,28 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
         ) latest ON latest.packageId = d1.packageId AND latest.latestDate = d1.createdAt
       ) DP ON DP.packageId = MP.id
       LEFT JOIN agro_world_admin.adminusers AU ON AU.id = DP.adminId
+      LEFT JOIN (
+        -- Count only valid addons per main package
+        SELECT P.mainId, COUNT(*) AS addonCount
+        FROM packageaddon P
+        INNER JOIN marketplacepackages AP
+          ON AP.id = P.subId
+          AND AP.isValid = 1
+        GROUP BY P.mainId
+      ) PA ON PA.mainId = MP.id
       WHERE MP.isValid = 1
+        AND MP.useOfPack = 'Main'
     `;
 
-    const whereConditions = [];
-
     if (searchText) {
-      whereConditions.push(`MP.displayName LIKE ?`);
+      sql += ` AND MP.displayName LIKE ?`;
       sqlParams.push(`%${searchText}%`);
     }
 
     // Packages whose latest definition was made on the given day
     if (date) {
-      whereConditions.push(`DATE(DP.defineDate) = ?`);
+      sql += ` AND DATE(DP.defineDate) = ?`;
       sqlParams.push(date);
-    }
-
-    if (whereConditions.length > 0) {
-      sql += ` AND ` + whereConditions.join(" AND ");
     }
 
     sql += ` ORDER BY MP.status ASC, MP.displayName ASC`;
@@ -792,43 +937,14 @@ exports.getAllMarketplacePackagesDAO = (searchText, date) => {
       if (err) return reject(err);
 
       const groupedData = {};
-      results.forEach((pkg) => {
-        const {
-          status,
-          id,
-          displayName,
-          image,
-          description,
-          total,
-          discount,
-          subtotal,
-          defineDate,
-          adminUser,
-          created_at,
-          packageType,
-          startDate,
-          endDate,
-        } = pkg;
-
-        if (!groupedData[status]) {
-          groupedData[status] = { status, packages: [] };
+      results.forEach(({ created_at, ...pkg }) => {
+        if (!groupedData[pkg.status]) {
+          groupedData[pkg.status] = { status: pkg.status, packages: [] };
         }
 
-        groupedData[status].packages.push({
-          id,
-          displayName,
-          image,
-          description,
-          total,
-          status,
-          discount,
-          subtotal,
-          defineDate,
-          adminUser,
+        groupedData[pkg.status].packages.push({
+          ...pkg,
           createdAt: created_at,
-          packageType,
-          startDate,
-          endDate,
         });
       });
 
@@ -910,8 +1026,20 @@ exports.getMarketplacePackageByIdDAO = async (id) => {
         mpp.id, mpp.displayName, mpp.image, mpp.status, mpp.description, 
         mpp.packageType, mpp.startDate, mpp.endDate,
         mpp.packageFee, mpp.quarterlyPrice, mpp.halfYearPrice, mpp.annualPrice,
-        mpp.productPrice, mpp.packingFee, mpp.serviceFee
+        mpp.productPrice, mpp.packingFee, mpp.serviceFee,
+        mpp.useOfPack,
+        rm.id AS relatedMainId,
+        TRIM(rm.displayName) AS relatedMainName
       FROM collection_officer.marketplacepackages mpp
+      -- Add-on only: its latest linked main package that is still valid
+      LEFT JOIN collection_officer.marketplacepackages rm ON rm.id = (
+        SELECT pa.mainId
+        FROM collection_officer.packageaddon pa
+        JOIN collection_officer.marketplacepackages m ON m.id = pa.mainId
+        WHERE pa.subId = mpp.id AND m.isValid = 1
+        ORDER BY pa.id DESC
+        LIMIT 1
+      )
       WHERE mpp.id = ?;
     `;
 
@@ -1474,9 +1602,16 @@ exports.getAllRetailOrderDetails = (
     let sql = `
       SELECT 
         o.id, po.id AS orderId, 
-        o.fullName AS customerName, 
+        TRIM(CONCAT_WS(' ', mu.firstName, mu.lastName)) AS customerName, 
         o.delivaryMethod AS method, 
-        po.fullTotal AS amount,
+        -- Amount = post-invoice Grand Total: amount when set (> 0); otherwise fullTotal with the
+        -- original delivery charge swapped for curDlvrCharge (Delivery orders, when it is set)
+        CASE
+          WHEN po.amount IS NOT NULL AND po.amount <> 0 THEN po.amount
+          WHEN o.delivaryMethod = 'Delivery' AND po.curDlvrCharge IS NOT NULL
+            THEN po.fullTotal - COALESCE(po.deliveryCharge, 0) + po.curDlvrCharge
+          ELSE po.fullTotal
+        END AS amount,
         po.invNo, 
         po.status,
         po.qrCode,
@@ -1511,7 +1646,8 @@ exports.getAllRetailOrderDetails = (
 
     if (searchItem) {
       const searchQuery = `%${searchItem.split("").join("%")}%`;
-      whereClause += " AND (po.invNo LIKE ? OR o.fullName LIKE ?)";
+      whereClause +=
+        " AND (po.invNo LIKE ? OR CONCAT_WS(' ', mu.firstName, mu.lastName) LIKE ?)";
       searchParams.push(searchQuery, searchQuery);
     }
 
@@ -2454,6 +2590,14 @@ exports.getUserOrdersDao = async (userId, status) => {
         P.creditPaid,
         P.moneyPaid,
         P.fullTotal,
+        -- Amount = post-invoice Grand Total: amount when set (> 0); otherwise fullTotal with the
+        -- original delivery charge swapped for curDlvrCharge (Delivery orders, when it is set)
+        CASE
+          WHEN P.amount IS NOT NULL AND P.amount <> 0 THEN P.amount
+          WHEN O.delivaryMethod = 'Delivery' AND P.curDlvrCharge IS NOT NULL
+            THEN P.fullTotal - COALESCE(P.deliveryCharge, 0) + P.curDlvrCharge
+          ELSE P.fullTotal
+        END AS amount,
         P.createdAt,
         P.status
       FROM processorders P
@@ -2522,7 +2666,11 @@ exports.getInvoiceDetailsDAO = (processOrderId) => {
         po.couponValue,
         po.invNo AS invoiceNumber,
         po.paymentMethod AS paymentMethod,
+        -- Pre-invoice Grand Total = fullTotal. The post-invoice works its total out on the
+        -- frontend from amount / fullTotal / deliveryFee / currentDeliveryCharge.
         po.fullTotal AS grandTotal,
+        po.amount AS orderAmount,
+        po.fullTotal AS fullTotal,
         mu.email AS userEmail,
         po.isPaid,
         po.creditPaid,
@@ -2598,18 +2746,18 @@ exports.getFamilyPackItemsDAO = (orderId) => {
         mp.packingFee,
         mp.serviceFee,
         op.reviewValue,
-        COALESCE(
-          (
-            SELECT os1.packPrice
-            FROM processorders p1
-            JOIN orders o1             ON o1.id = p1.orderId
-            JOIN ordersubcriptions os1 ON os1.orderId = o1.id
-            WHERE p1.id = op.orderId
-            ORDER BY os1.id DESC
-            LIMIT 1
-          ),
-          mp.packageFee
-        ) * op.qty AS amount
+        IF(mp.useOfPack = 'Add-on', mp.packageFee, COALESCE(
+                (
+                    SELECT os1.packPrice
+                    FROM processorders p1
+                    JOIN orders o1          ON o1.id = p1.orderId
+                    JOIN ordersubcriptions os1 ON os1.orderId = o1.id
+                    WHERE p1.id = op.orderId
+                    ORDER BY os1.id DESC
+                    LIMIT 1
+                ),
+                mp.packageFee
+            )) * op.qty AS amount
       FROM orderpackage op
       JOIN marketplacepackages mp ON op.packageId = mp.id
       WHERE op.orderId = ?
@@ -2839,9 +2987,16 @@ exports.getAllWholesaleOrderDetails = (
       SELECT 
         o.id, 
         po.id AS orderId, 
-        o.fullName AS customerName, 
+        TRIM(CONCAT_WS(' ', mu.firstName, mu.lastName)) AS customerName, 
         o.delivaryMethod AS method, 
-        po.fullTotal AS amount, 
+        -- Amount = post-invoice Grand Total: amount when set (> 0); otherwise fullTotal with the
+        -- original delivery charge swapped for curDlvrCharge (Delivery orders, when it is set)
+        CASE
+          WHEN po.amount IS NOT NULL AND po.amount <> 0 THEN po.amount
+          WHEN o.delivaryMethod = 'Delivery' AND po.curDlvrCharge IS NOT NULL
+            THEN po.fullTotal - COALESCE(po.deliveryCharge, 0) + po.curDlvrCharge
+          ELSE po.fullTotal
+        END AS amount,
         po.invNo, po.status,
         po.qrCode,
         po.paymentMethod,
@@ -2864,7 +3019,8 @@ exports.getAllWholesaleOrderDetails = (
 
     if (searchItem) {
       const searchQuery = `%${searchItem.split("").join("%")}%`;
-      whereClause += " AND (po.invNo LIKE ? OR o.fullName LIKE ?)";
+      whereClause +=
+        " AND (po.invNo LIKE ? OR CONCAT_WS(' ', mu.firstName, mu.lastName) LIKE ?)";
       searchParams.push(searchQuery, searchQuery);
     }
 
@@ -3953,7 +4109,7 @@ exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
       UPDATE coupon
       SET status = ?, modifyBy = ?, modifyAt = NOW()
       WHERE id = ? AND status != 'Finished'
-        AND NOT (category = 'Giveaway' AND COALESCE(usedCount, 0) >= 1)
+        AND NOT (category IN ('Giveaway', 'Selling') AND COALESCE(usedCount, 0) >= 1)
     `;
 
     collectionofficer.query(sql, [status, modifyBy, id], (err, results) => {
@@ -3962,6 +4118,73 @@ exports.updateCoupenStatusDAO = (id, status, modifyBy) => {
         return reject(err);
       }
       resolve(results.affectedRows > 0);
+    });
+  });
+};
+
+exports.getCouponByIdDao = (id) => {
+  return new Promise((resolve, reject) => {
+    const sql = `SELECT id, code, status, isSoild FROM coupon WHERE id = ?`;
+
+    collectionofficer.query(sql, [id], (err, results) => {
+      if (err) return reject(err);
+      resolve(results[0]);
+    });
+  });
+};
+
+exports.markCouponAsSoldDao = (id, modifyBy) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+      UPDATE coupon
+      SET isSoild = 1, modifyBy = ?, modifyAt = NOW()
+      WHERE id = ? AND isSoild = 0 AND status = 'Enabled'
+    `;
+
+    collectionofficer.query(sql, [modifyBy, id], (err, result) => {
+      if (err) return reject(err);
+      resolve(result);
+    });
+  });
+};
+
+exports.getAddonPackagesByPackageIdDAO = (packageId) => {
+  return new Promise((resolve, reject) => {
+    const sql = `
+      SELECT
+        MP.id,
+        MP.displayName,
+        MP.image,
+        MP.description,
+        MP.status,
+        MP.packageType,
+        MP.useOfPack,
+        MP.startDate,
+        MP.endDate,
+        MP.packageFee AS total,
+        MP.created_at AS createdAt,
+        DP.defineDate,
+        AU.userName AS adminUser
+      FROM packageaddon PA
+      INNER JOIN marketplacepackages MP ON MP.id = PA.subId
+      LEFT JOIN (
+        -- Latest definition per package
+        SELECT d1.packageId, d1.createdAt AS defineDate, d1.adminId
+        FROM definepackage d1
+        INNER JOIN (
+          SELECT packageId, MAX(createdAt) AS latestDate
+          FROM definepackage
+          GROUP BY packageId
+        ) latest ON latest.packageId = d1.packageId AND latest.latestDate = d1.createdAt
+      ) DP ON DP.packageId = MP.id
+      LEFT JOIN agro_world_admin.adminusers AU ON AU.id = DP.adminId
+      WHERE PA.mainId = ? AND MP.isValid = 1
+      ORDER BY MP.status ASC, MP.displayName ASC
+    `;
+
+    collectionofficer.query(sql, [packageId], (err, results) => {
+      if (err) return reject(err);
+      resolve(results);
     });
   });
 };

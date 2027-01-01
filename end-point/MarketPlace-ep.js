@@ -177,9 +177,9 @@ exports.createCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    // Voucher / Giveaway Voucher flow
+    // Voucher / Giveaway Voucher / Selling Voucher flow
     const category = String(req.body.category || "").toLowerCase();
-    if (category === "voucher" || category === "giveaway") {
+    if (category === "voucher" || category === "giveaway" || category === "selling") {
       return await createVoucher(req, res);
     }
 
@@ -242,9 +242,13 @@ const createVoucher = async (req, res) => {
   // frontend label -> DB enum value
   voucher.applicatedTo = APPLICATED_TO_MAP[voucher.applicatedTo];
 
-  // Giveaway vouchers are single-use: always 1 order per voucher
-  voucher.isGiveaway = String(voucher.category).toLowerCase() === "giveaway";
-  if (voucher.isGiveaway) voucher.allowCount = 1;
+  // request category -> DB enum value
+  voucher.dbCategory =
+    { Voucher: "Vouchers", Giveaway: "Giveaway", Selling: "Selling" }[voucher.category];
+
+  // Giveaway and Selling vouchers are single-use: always 1 order per voucher
+  voucher.isSingleUse = voucher.dbCategory !== "Vouchers";
+  if (voucher.isSingleUse) voucher.allowCount = 1;
 
   const initialCodeExists =
     await MarketPlaceDao.checkVoucherInitialCodeExistsDAO(voucher.initialCode);
@@ -291,8 +295,18 @@ exports.getAllCoupen = async (req, res) => {
     const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
     console.log("Request URL:", fullUrl);
 
-    const { page, limit, category, status, types, searchText, usedStatus } =
-      await MarketPriceValidate.couponQuaryParamSchema.validateAsync(req.query);
+    const {
+      page,
+      limit,
+      category,
+      status,
+      types,
+      searchText,
+      usedStatus,
+      sellingStatus,
+    } = await MarketPriceValidate.couponQuaryParamSchema.validateAsync(
+      req.query,
+    );
 
     const offset = (page - 1) * limit;
 
@@ -304,6 +318,7 @@ exports.getAllCoupen = async (req, res) => {
       types,
       searchText,
       usedStatus,
+      sellingStatus,
     );
 
     res.json({ total, items });
@@ -404,6 +419,34 @@ exports.createPackage = async (req, res) => {
 
     const package = JSON.parse(req.body.package);
 
+    // Use of the package: Main (default) or Add-on.
+    // An add-on is always Recurring and must be linked to a related main package.
+    package.useOfPack = package.useOfPack === "Add-on" ? "Add-on" : "Main";
+    let mainPackageId = null;
+    if (package.useOfPack === "Add-on") {
+      mainPackageId = parseInt(package.mainPackageId, 10);
+      if (!Number.isInteger(mainPackageId) || mainPackageId <= 0) {
+        return res.status(400).json({
+          error: "Related Main Package is required for an add-on package",
+          status: false,
+        });
+      }
+      const isValidMain =
+        await MarketPlaceDao.isRelatedMainPackageDAO(mainPackageId);
+      if (!isValidMain) {
+        return res.status(400).json({
+          error: "Selected related main package is not available",
+          status: false,
+        });
+      }
+      package.packageType = "Recurring";
+      package.endDate = null;
+      // Add-ons have a single price only: no 3 / 6 / 12 month prices
+      package.quarterlyPrice = null;
+      package.halfYearPrice = null;
+      package.annualPrice = null;
+    }
+
     let profileImageUrl = null;
 
     if (req.body.file) {
@@ -438,6 +481,18 @@ exports.createPackage = async (req, res) => {
         message: "Package creation failed",
         status: false,
       });
+    }
+
+    if (mainPackageId) {
+      try {
+        await MarketPlaceDao.createPackageAddonDAO(mainPackageId, packageId);
+      } catch (err) {
+        console.error("Error linking add-on package:", err);
+        return res.status(500).json({
+          error: "Error linking add-on package to the main package",
+          status: false,
+        });
+      }
     }
 
     try {
@@ -477,6 +532,19 @@ exports.createPackage = async (req, res) => {
     console.error("Error creating package:", err);
     return res.status(500).json({
       error: "An error occurred while creating marketplace package",
+      status: false,
+    });
+  }
+};
+
+exports.getRelatedMainPackages = async (req, res) => {
+  try {
+    const packages = await MarketPlaceDao.getRelatedMainPackagesDAO();
+    return res.status(200).json({ status: true, data: packages });
+  } catch (err) {
+    console.error("Error fetching related main packages:", err);
+    return res.status(500).json({
+      error: "An error occurred while fetching main packages",
       status: false,
     });
   }
@@ -711,6 +779,12 @@ exports.getMarketplacePackageById = async (req, res) => {
       status: firstRow.status || "Enabled",
       description: firstRow.description,
       packageType: firstRow.packageType,
+      useOfPack: firstRow.useOfPack || "Main",
+      // Add-on only: the main package it is linked to
+      relatedMainPackage:
+        firstRow.useOfPack === "Add-on" && firstRow.relatedMainId
+          ? { id: firstRow.relatedMainId, displayName: firstRow.relatedMainName }
+          : null,
       startDate: firstRow.startDate,
       endDate: firstRow.endDate,
       // Package Price is stored in the packageFee column
@@ -1331,37 +1405,28 @@ exports.editPackage = async (req, res) => {
       profileImageUrl = package.imageUrl;
     }
 
-    const packageId = await MarketPlaceDao.creatPackageDAO(
+    const items = (packageItems || [])
+      .filter(
+        (item) =>
+          item.productTypeId !== null && item.qty !== 0 && item.qty !== null,
+      )
+      .map((item) => ({
+        productTypeId: parseInt(item.productTypeId),
+        qty: parseInt(item.qty),
+      }));
+
+    // New row + old row invalidated + items + add-on links, in one transaction
+    const packageId = await MarketPlaceDao.editPackageTxDAO(
+      id,
       package,
       profileImageUrl,
+      items,
     );
 
-    if (!packageId || packageId <= 0) {
-      return res.status(500).json({
-        message: "Package Edit failed",
-        status: false,
-      });
-    }
-
-    const removepackage = await MarketPlaceDao.removeMarketplacePckages(id);
-    if (removepackage === 0) {
+    if (!packageId) {
       return res
         .status(404)
         .json({ status: false, message: "Marketplace item not found" });
-    }
-
-    for (let i = 0; i < packageItems.length; i++) {
-      if (
-        packageItems[i].productTypeId !== null &&
-        packageItems[i].qty !== 0 &&
-        packageItems[i].qty !== null
-      ) {
-        const itemData = {
-          productTypeId: parseInt(packageItems[i].productTypeId),
-          qty: parseInt(packageItems[i].qty),
-        };
-        await MarketPlaceDao.creatPackageDetailsDAO(itemData, packageId);
-      }
     }
 
     return res.status(200).json({
@@ -2378,6 +2443,7 @@ exports.getPostInvoiceDetails = async (req, res) => {
 
     const invoiceDetails =
       await MarketPlaceDao.getInvoiceDetailsDAO(processOrderId);
+      console.log('invoiceDetails', invoiceDetails)
 
     if (!invoiceDetails) {
       return res.status(404).json({
@@ -2753,5 +2819,97 @@ exports.updateCoupenStatus = async (req, res) => {
     return res
       .status(500)
       .json({ error: "An error occurred while updating coupon status" });
+  }
+};
+
+exports.markCouponAsSold = async (req, res) => {
+  try {
+    const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+    console.log("Request URL:", fullUrl);
+    const { id } = await MarketPriceValidate.IdparamsSchema.validateAsync(
+      req.params,
+    );
+
+    const modifyBy = req.user?.userId;
+
+    const coupon = await MarketPlaceDao.getCouponByIdDao(id);
+
+    let message = "";
+    if (!coupon) {
+      message = "Voucher not found.";
+    } else if (Number(coupon.isSoild) === 1) {
+      message = "This voucher is already sold.";
+    } else if (coupon.status !== "Enabled") {
+      message = "Please enable the voucher before selling it.";
+    }
+
+    if (message) {
+      return res.status(201).json({
+        message: message,
+        status: false,
+      });
+    }
+
+    // Sets isSoild = 1, modifyBy and modifyAt
+    const result = await MarketPlaceDao.markCouponAsSoldDao(id, modifyBy);
+
+    if (result.affectedRows === 0) {
+      return res.json({
+        message: "voucher mark as sold unsuccessful",
+        result: result,
+        status: false,
+      });
+    }
+
+    res.status(201).json({
+      message: "voucher marked as sold successfully",
+      result: result,
+      status: true,
+    });
+  } catch (err) {
+    if (err.isJoi) {
+      return res
+        .status(400)
+        .json({ error: err.details[0].message, status: false });
+    }
+
+    console.error("Error executing query:", err);
+    return res.status(500).json({
+      error: "An error occurred while marking the voucher as sold",
+      status: false,
+    });
+  }
+};
+
+exports.getAddonPackagesByPackageId = async (req, res) => {
+  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+  console.log("Request URL:", fullUrl);
+
+  try {
+    const { id } =
+      await MarketPriceValidate.getAddonPackagesSchema.validateAsync(req.params);
+
+    const addons = await MarketPlaceDao.getAddonPackagesByPackageIdDAO(id);
+
+    return res.status(200).json({
+      success: true,
+      message: "Addon packages retrieved successfully",
+      data: addons,
+    });
+  } catch (error) {
+    if (error.isJoi) {
+      return res.status(400).json({
+        success: false,
+        error: error.details[0].message,
+      });
+    }
+
+    console.error("Error fetching addon packages:", error);
+    return res.status(500).json({
+      success: false,
+      error: "An error occurred while fetching addon packages",
+      details:
+        process.env.NODE_ENV === "development" ? error.message : undefined,
+    });
   }
 };
